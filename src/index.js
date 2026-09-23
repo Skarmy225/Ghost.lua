@@ -648,6 +648,27 @@ async function addPurchaseRoleToUser(guild, userId) {
   return true;
 }
 
+async function addBurnerRoleToUser(guild, userId) {
+  if (!guild || !config.burnerRoleId) {
+    throw new Error("Burner role is not configured.");
+  }
+
+  const member = await guild.members.fetch(userId);
+  if (member.roles.cache.has(config.burnerRoleId)) return false;
+
+  await member.roles.add(config.burnerRoleId, "Burner key generated");
+  return true;
+}
+
+async function removeBurnerRoleFromUser(guild, userId) {
+  if (!guild || !config.burnerRoleId) return;
+  await guild.members.removeRole({
+    user: userId,
+    role: config.burnerRoleId,
+    reason: "Burner key delivery rolled back"
+  });
+}
+
 async function handleAutocomplete(interaction) {
   const focused = interaction.options.getFocused(true);
   const commandName = interaction.commandName;
@@ -718,6 +739,19 @@ async function handleBurnerButton(interaction) {
       scriptUrl
     });
 
+    let burnerRoleAdded = false;
+    try {
+      burnerRoleAdded = await addBurnerRoleToUser(interaction.guild, interaction.user.id);
+    } catch (_roleError) {
+      await resetBurnerUser({
+        discordUserId: interaction.user.id,
+        discordTag: interaction.user.tag,
+        actor: "role-grant-failed"
+      }).catch(() => {});
+      await interaction.editReply("I could not give you the trial role. Staff must move the bot role above the trial role and enable Manage Roles.");
+      return;
+    }
+
     try {
       await interaction.user.send(formatBurnerKeyMessage(result.loadstring));
     } catch (_dmError) {
@@ -726,6 +760,9 @@ async function handleBurnerButton(interaction) {
         discordTag: interaction.user.tag,
         actor: "dm-delivery-failed"
       }).catch(() => {});
+      if (burnerRoleAdded) {
+        await removeBurnerRoleFromUser(interaction.guild, interaction.user.id).catch(() => {});
+      }
       await interaction.editReply("I could not send you a DM. Enable direct messages and try again.");
       return;
     }
@@ -757,6 +794,22 @@ async function handleBurnerScriptChoice(interaction) {
       scriptUrl
     });
 
+    let burnerRoleAdded = false;
+    try {
+      burnerRoleAdded = await addBurnerRoleToUser(interaction.guild, interaction.user.id);
+    } catch (_roleError) {
+      await resetBurnerUser({
+        discordUserId: interaction.user.id,
+        discordTag: interaction.user.tag,
+        actor: "role-grant-failed"
+      }).catch(() => {});
+      await interaction.editReply({
+        content: "I could not give you the trial role. Staff must move the bot role above the trial role and enable Manage Roles.",
+        components: []
+      });
+      return;
+    }
+
     try {
       await interaction.user.send(formatBurnerKeyMessage(result.loadstring));
     } catch (_dmError) {
@@ -765,6 +818,9 @@ async function handleBurnerScriptChoice(interaction) {
         discordTag: interaction.user.tag,
         actor: "dm-delivery-failed"
       }).catch(() => {});
+      if (burnerRoleAdded) {
+        await removeBurnerRoleFromUser(interaction.guild, interaction.user.id).catch(() => {});
+      }
       await interaction.editReply({
         content: "I could not send you a DM. Enable direct messages and try again.",
         components: []

@@ -32,6 +32,7 @@ const defaultScriptCommandRoleIds = "1524932297562918942";
 const defaultLicensePanelRoleIds = "1524152421381570700";
 const defaultActionLogChannelId = "1548792581142483076";
 const defaultPurchaseRoleId = "1524932297562918942";
+const defaultBurnerRoleId = "1547660569597706330";
 
 export const config = {
   discordToken: process.env.DISCORD_TOKEN,
@@ -42,6 +43,7 @@ export const config = {
   licensePanelRoleIds: String(process.env.LICENSE_PANEL_ROLE_IDS || defaultLicensePanelRoleIds).split(",").map((id) => id.trim()).filter(Boolean),
   actionLogChannelId: process.env.ACTION_LOG_CHANNEL_ID || defaultActionLogChannelId,
   purchaseRoleId: process.env.PURCHASE_ROLE_ID || defaultPurchaseRoleId,
+  burnerRoleId: process.env.BURNER_ROLE_ID || defaultBurnerRoleId,
   purchaseBuyUrl,
   panelApiBaseUrl: panelUrl.origin,
   panelApiToken: process.env.PANEL_API_TOKEN,
