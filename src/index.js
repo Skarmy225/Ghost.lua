@@ -21,18 +21,23 @@ import {
 import { config } from "./config.js";
 import {
   addScriptUrl,
+  clearScriptUpdateNotice,
   createPurchaseRequest,
   createTestLicense,
   disableUserLicense,
+  forceResetUserHwid,
+  getScriptUpdateNotice,
   getServerSettings,
   getUserLicense,
   getOrCreateUserScript,
   listScriptUrls,
   removeUserKey,
   removeScriptUrl,
+  resetBurnerUser,
   resetDiscordUserData,
   resetUserHwid,
   reviewPurchaseRequest,
+  saveScriptUpdateNotice,
   saveServerSettings,
   setPurchaseRoleResult,
   setUserKeyEnabled
@@ -229,6 +234,14 @@ function buildLicensePanelContainer(selectedUserId = "", license = null, confirm
         .setCustomId(`license:disable-license:${selectedUserId}`)
         .setLabel("Disable License")
         .setStyle(ButtonStyle.Danger),
+      new ButtonBuilder()
+        .setCustomId(`license:reset-hwid:${selectedUserId}`)
+        .setLabel("Reset HWID")
+        .setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder()
+        .setCustomId(`license:burn-reset:${selectedUserId}`)
+        .setLabel("Burn Reset")
+        .setStyle(ButtonStyle.Secondary),
       new ButtonBuilder()
         .setCustomId(`license:reset-user:${selectedUserId}`)
         .setLabel("Reset User")
@@ -515,7 +528,83 @@ async function executeUserScript({ user, scriptName }) {
   });
 
   await logAction(`${result.created ? "key generated" : "script requested"}: <@${user.id}> ${maskKey(result.key)}`);
+  await removeScriptUpdateNotice(user.id);
   return result;
+}
+
+async function deleteNoticeMessage(notice) {
+  if (!notice?.dm_channel_id || !notice?.dm_message_id) return;
+
+  const channel = await client.channels.fetch(notice.dm_channel_id);
+  if (!channel?.isTextBased()) return;
+  const message = await channel.messages.fetch(notice.dm_message_id);
+  await message.delete();
+}
+
+async function removeScriptUpdateNotice(discordUserId) {
+  try {
+    const result = await getScriptUpdateNotice({ discordUserId });
+    const notice = result.data;
+    if (!notice) return;
+
+    try {
+      await deleteNoticeMessage(notice);
+    } catch (error) {
+      if (![10003, 10008].includes(error.code)) throw error;
+    }
+
+    await clearScriptUpdateNotice({ discordUserId });
+  } catch (error) {
+    console.error(`Script update notice cleanup failed for ${discordUserId}:`, error.message);
+  }
+}
+
+async function notifyUsersOfScriptChange(result) {
+  const affectedUsers = [...new Set(
+    (result?.data?.affectedUsers || []).map(String).filter(Boolean)
+  )];
+  if (affectedUsers.length === 0) return { sent: 0, failed: 0 };
+
+  const settings = await loadServerSettings().catch((error) => {
+    console.error("Could not load get-access channel for script update notices:", error.message);
+    return null;
+  });
+  const accessChannel = settings?.access_channel_id
+    ? `<#${settings.access_channel_id}>`
+    : "the get-access channel";
+  const content = `Scripts were updated. Your old key was removed. Generate a new key in ${accessChannel}.`;
+  let sent = 0;
+  let failed = 0;
+
+  for (const discordUserId of affectedUsers) {
+    let message;
+    try {
+      const user = await client.users.fetch(discordUserId);
+      message = await user.send(content);
+      const saved = await saveScriptUpdateNotice({
+        discordUserId,
+        dmChannelId: message.channelId,
+        dmMessageId: message.id
+      });
+
+      const previous = saved.data?.previous;
+      if (previous && previous.dm_message_id !== message.id) {
+        await deleteNoticeMessage(previous).catch((error) => {
+          if (![10003, 10008].includes(error.code)) {
+            console.error(`Old script update notice deletion failed for ${discordUserId}:`, error.message);
+          }
+        });
+      }
+      sent += 1;
+    } catch (error) {
+      failed += 1;
+      if (message) await message.delete().catch(() => {});
+      console.error(`Script update DM failed for ${discordUserId}:`, error.message);
+    }
+  }
+
+  await logAction(`script update notice: ${sent} sent, ${failed} failed, ${result.data.keysDeleted || 0} keys removed`);
+  return { sent, failed };
 }
 
 async function resetUserHwidFor(user) {
@@ -629,8 +718,21 @@ async function handleBurnerButton(interaction) {
       scriptUrl
     });
 
+    try {
+      await interaction.user.send(formatBurnerKeyMessage(result.loadstring));
+    } catch (_dmError) {
+      await resetBurnerUser({
+        discordUserId: interaction.user.id,
+        discordTag: interaction.user.tag,
+        actor: "dm-delivery-failed"
+      }).catch(() => {});
+      await interaction.editReply("I could not send you a DM. Enable direct messages and try again.");
+      return;
+    }
+
+    await removeScriptUpdateNotice(interaction.user.id);
     await logAction(`test key generated: <@${interaction.user.id}> ${maskKey(result.key)}`);
-    await interaction.editReply(formatBurnerKeyMessage(result.loadstring));
+    await interaction.deleteReply();
   } catch (error) {
     console.error("Burner button failed:", error.message);
     if (error.message === "Test key already generated for this Discord user") {
@@ -655,11 +757,24 @@ async function handleBurnerScriptChoice(interaction) {
       scriptUrl
     });
 
+    try {
+      await interaction.user.send(formatBurnerKeyMessage(result.loadstring));
+    } catch (_dmError) {
+      await resetBurnerUser({
+        discordUserId: interaction.user.id,
+        discordTag: interaction.user.tag,
+        actor: "dm-delivery-failed"
+      }).catch(() => {});
+      await interaction.editReply({
+        content: "I could not send you a DM. Enable direct messages and try again.",
+        components: []
+      });
+      return;
+    }
+
+    await removeScriptUpdateNotice(interaction.user.id);
     await logAction(`test key generated: <@${interaction.user.id}> ${maskKey(result.key)}`);
-    await interaction.editReply({
-      content: formatBurnerKeyMessage(result.loadstring),
-      components: []
-    });
+    await interaction.deleteReply();
   } catch (error) {
     console.error("Burner script choice failed:", error.message);
     if (error.message === "Test key already generated for this Discord user") {
@@ -795,6 +910,26 @@ async function handleLicenseButton(interaction) {
         components: [buildLicensePanelContainer()]
       });
       await interaction.editReply("License disabled");
+      return;
+    }
+
+    if (action === "reset-hwid") {
+      await forceResetUserHwid({
+        discordUserId: userId,
+        actor: `${interaction.user.tag} (${interaction.user.id})`
+      });
+      await logAction(`admin hwid reset: <@${userId}> by <@${interaction.user.id}>`);
+      await interaction.editReply("HWID and cooldown reset");
+      return;
+    }
+
+    if (action === "burn-reset") {
+      await resetBurnerUser({
+        discordUserId: userId,
+        actor: `${interaction.user.tag} (${interaction.user.id})`
+      });
+      await logAction(`burner reset: <@${userId}> by <@${interaction.user.id}>`);
+      await interaction.editReply("Burner reset");
       return;
     }
 
@@ -1005,9 +1140,11 @@ async function handleScriptUrlAddModal(interaction) {
 
   try {
     const result = await addScriptUrl({ name, url });
+    const notices = await notifyUsersOfScriptChange(result);
     await interaction.editReply([
       "Saved script URL.",
-      `Name: ${result.data.name}`
+      `Name: ${result.data.name}`,
+      result.data.changed ? `${notices.sent} users notified.` : "No change detected."
     ].join("\n"));
     await logAction(`script url added: ${result.data.name} by <@${interaction.user.id}>`);
   } catch (error) {
@@ -1029,8 +1166,9 @@ async function handleScriptUrlRemoveChoice(interaction) {
 
   try {
     const result = await removeScriptUrl({ name: interaction.values[0] || "" });
+    const notices = await notifyUsersOfScriptChange(result);
     await interaction.editReply({
-      content: `Removed saved script URL: ${result.data.name}`,
+      content: `Removed saved script URL: ${result.data.name}\n${notices.sent} users notified.`,
       components: []
     });
     await logAction(`script url removed: ${result.data.name} by <@${interaction.user.id}>`);
@@ -1083,7 +1221,7 @@ async function handlePurchaseButton(interaction) {
         new ActionRowBuilder().addComponents(
           new TextInputBuilder()
             .setCustomId("order_id")
-            .setLabel("Order ID")
+            .setLabel("Mark delivered first, then enter order ID")
             .setStyle(TextInputStyle.Short)
             .setRequired(true)
             .setMaxLength(80)
@@ -1312,7 +1450,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
   }
 
   if (!interaction.isChatInputCommand()) return;
-  if (!["script", "reset", "setup"].includes(interaction.commandName)) return;
+  if (!["script", "reset", "burn", "setup"].includes(interaction.commandName)) return;
 
   const commandName = interaction.commandName;
   const subcommandName = interaction.options.getSubcommand(false);
@@ -1365,10 +1503,12 @@ client.on(Events.InteractionCreate, async (interaction) => {
         const name = interaction.options.getString("name", true);
         const url = interaction.options.getString("url", true);
         const result = await addScriptUrl({ name, url });
+        const notices = await notifyUsersOfScriptChange(result);
 
         await interaction.editReply([
           "Saved script URL.",
-          `Name: ${result.data.name}`
+          `Name: ${result.data.name}`,
+          result.data.changed ? `${notices.sent} users notified.` : "No change detected."
         ].join("\n"));
         await logAction(`script url added: ${result.data.name} by <@${interaction.user.id}>`);
         return;
@@ -1377,8 +1517,9 @@ client.on(Events.InteractionCreate, async (interaction) => {
       if (subcommand === "remove") {
         const name = interaction.options.getString("name", true);
         const result = await removeScriptUrl({ name });
+        const notices = await notifyUsersOfScriptChange(result);
 
-        await interaction.editReply(`Removed saved script URL: ${result.data.name}`);
+        await interaction.editReply(`Removed saved script URL: ${result.data.name}\n${notices.sent} users notified.`);
         await logAction(`script url removed: ${result.data.name} by <@${interaction.user.id}>`);
         return;
       }
@@ -1415,6 +1556,23 @@ client.on(Events.InteractionCreate, async (interaction) => {
       }
 
       await interaction.editReply("Unknown reset command.");
+      return;
+    }
+
+    if (interaction.commandName === "burn") {
+      if (subcommandName !== "reset") {
+        await interaction.editReply("Unknown burn command.");
+        return;
+      }
+
+      const user = interaction.options.getUser("user", true);
+      await resetBurnerUser({
+        discordUserId: user.id,
+        discordTag: user.tag,
+        actor: `${interaction.user.tag} (${interaction.user.id})`
+      });
+      await interaction.editReply("Burner reset");
+      await logAction(`burner reset: <@${user.id}> by <@${interaction.user.id}>`);
       return;
     }
 

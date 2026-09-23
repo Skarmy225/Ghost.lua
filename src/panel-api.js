@@ -153,8 +153,36 @@ export function removeScriptUrl({ name }) {
   });
 }
 
+export function saveScriptUpdateNotice({ discordUserId, dmChannelId, dmMessageId }) {
+  return requestPanel(`/api/discord-${getProductRoute()}-script-update-notice-save`, {
+    method: "POST",
+    body: JSON.stringify({ discordUserId, dmChannelId, dmMessageId })
+  });
+}
+
+export function getScriptUpdateNotice({ discordUserId }) {
+  return requestPanel(`/api/discord-${getProductRoute()}-script-update-notice-get`, {
+    method: "POST",
+    body: JSON.stringify({ discordUserId })
+  });
+}
+
+export function clearScriptUpdateNotice({ discordUserId }) {
+  return requestPanel(`/api/discord-${getProductRoute()}-script-update-notice-clear`, {
+    method: "POST",
+    body: JSON.stringify({ discordUserId })
+  });
+}
+
 export function resetDiscordUserData({ discordUserId, discordTag, actor }) {
   return requestPanel(`/api/discord-${getProductRoute()}-reset-user`, {
+    method: "POST",
+    body: JSON.stringify({ discordUserId, discordTag, actor })
+  });
+}
+
+export function resetBurnerUser({ discordUserId, discordTag, actor }) {
+  return requestPanel(`/api/discord-${getProductRoute()}-burn-reset`, {
     method: "POST",
     body: JSON.stringify({ discordUserId, discordTag, actor })
   });
@@ -175,6 +203,13 @@ export function resetUserHwid({ discordUserId, discordTag }) {
   return requestPanel(`/api/discord-${getProductRoute()}-user-reset-hwid`, {
     method: "POST",
     body: JSON.stringify({ discordUserId, discordTag })
+  });
+}
+
+export function forceResetUserHwid({ discordUserId, discordTag, actor }) {
+  return requestPanel(`/api/discord-${getProductRoute()}-user-force-reset-hwid`, {
+    method: "POST",
+    body: JSON.stringify({ discordUserId, discordTag, actor })
   });
 }
 

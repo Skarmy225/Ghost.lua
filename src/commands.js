@@ -78,6 +78,19 @@ export const resetCommand = new SlashCommandBuilder()
       .setDescription("Reset your HWID")
   );
 
+export const burnCommand = new SlashCommandBuilder()
+  .setName("burn")
+  .setDescription("Manage burner access")
+  .setDMPermission(false)
+  .addSubcommand((subcommand) =>
+    subcommand
+      .setName("reset")
+      .setDescription("Let a user claim another burner key")
+      .addUserOption((option) =>
+        option.setName("user").setDescription("Discord user to reset").setRequired(true)
+      )
+  );
+
 export const setupCommand = new SlashCommandBuilder()
   .setName("setup")
   .setDescription("Set up public bot panels")
@@ -130,5 +143,6 @@ export const setupCommand = new SlashCommandBuilder()
 export const commands = [
   scriptCommand.toJSON(),
   resetCommand.toJSON(),
+  burnCommand.toJSON(),
   setupCommand.toJSON()
 ];
