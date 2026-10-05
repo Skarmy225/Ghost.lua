@@ -131,7 +131,6 @@ export const setupCommand = new SlashCommandBuilder()
           .setDescription("Panel type")
           .setRequired(true)
           .addChoices(
-            { name: "test keys", value: "test_keys" },
             { name: "licenses", value: "licenses" },
             { name: "script", value: "script" },
             { name: "script url", value: "script_url" },

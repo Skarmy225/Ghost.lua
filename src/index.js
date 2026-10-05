@@ -11,7 +11,6 @@ import {
   MessageFlags,
   ModalBuilder,
   PermissionsBitField,
-  SectionBuilder,
   StringSelectMenuBuilder,
   TextDisplayBuilder,
   TextInputBuilder,
@@ -180,21 +179,20 @@ function buildLicenseUserSelectRow() {
   );
 }
 
-function buildBurnerPanelContainer(scripts) {
-  const header = new SectionBuilder()
+function buildBurnerPanelContainer() {
+  return new ContainerBuilder()
+    .setAccentColor(PANEL_ACCENT)
     .addTextDisplayComponents(
       new TextDisplayBuilder().setContent("**Free Trial**\nTry out our script for 1h")
     )
-    .setButtonAccessory(
-      new ButtonBuilder()
-        .setCustomId("burner:get-script")
-        .setLabel("Get Script")
-        .setStyle(ButtonStyle.Primary)
+    .addActionRowComponents(
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId("burner:get-script")
+          .setLabel("Get Script")
+          .setStyle(ButtonStyle.Primary)
+      )
     );
-
-  return new ContainerBuilder()
-    .setAccentColor(PANEL_ACCENT)
-    .addSectionComponents(header);
 }
 
 function buildLicensePanelContainer(selectedUserId = "", license = null, confirmRemove = false) {
@@ -317,7 +315,11 @@ function buildPurchasePanelContainer() {
     new ButtonBuilder()
       .setCustomId("purchase:check")
       .setLabel("Check Purchase")
-      .setStyle(ButtonStyle.Primary)
+      .setStyle(ButtonStyle.Primary),
+    new ButtonBuilder()
+      .setCustomId("purchase:free-trial")
+      .setLabel("Free Trial")
+      .setStyle(ButtonStyle.Secondary)
   );
 
   return new ContainerBuilder()
@@ -366,7 +368,7 @@ function buildPurchaseRetryRow(requestId) {
 }
 
 async function buildBurnerPanelComponents() {
-  return [buildBurnerPanelContainer([])];
+  return [buildBurnerPanelContainer()];
 }
 
 async function getBotChannelPermissionProblem(interaction, channel) {
@@ -470,11 +472,12 @@ async function setupServerPanels(interaction, accessChannel, adminChannel, logCh
 
   const panelMessages = {
     purchase: await postOrUpdatePanel(accessChannel, accessMoved ? null : previous?.purchase_message_id, [buildPurchasePanelContainer()]),
-    test: await postOrUpdatePanel(accessChannel, accessMoved ? null : previous?.test_message_id, await buildBurnerPanelComponents()),
     script: await postOrUpdatePanel(accessChannel, accessMoved ? null : previous?.script_message_id, [buildScriptPanelContainer()]),
     license: await postOrUpdatePanel(adminChannel, adminMoved ? null : previous?.license_message_id, [buildLicensePanelContainer()]),
     scriptUrl: await postOrUpdatePanel(adminChannel, adminMoved ? null : previous?.script_url_message_id, [buildScriptUrlPanelContainer()])
   };
+
+  await deleteStoredPanels(accessChannel.id, [previous?.test_message_id]);
 
   const saved = await saveServerSettings({
     guildId: config.guildId,
@@ -482,6 +485,35 @@ async function setupServerPanels(interaction, accessChannel, adminChannel, logCh
     adminChannelId: adminChannel.id,
     logChannelId: logChannel.id,
     panelMessages
+  });
+  cachedServerSettings = saved.data;
+}
+
+async function refreshStoredGetAccessPanel() {
+  const settings = await loadServerSettings(true);
+  if (!settings?.access_channel_id) return;
+
+  const channel = await client.channels.fetch(settings.access_channel_id);
+  if (!channel?.isTextBased?.() || typeof channel.send !== "function") return;
+
+  const purchaseMessageId = await postOrUpdatePanel(
+    channel,
+    settings.purchase_message_id,
+    [buildPurchasePanelContainer()]
+  );
+  await deleteStoredPanels(settings.access_channel_id, [settings.test_message_id]);
+
+  const saved = await saveServerSettings({
+    guildId: config.guildId,
+    accessChannelId: settings.access_channel_id,
+    adminChannelId: settings.admin_channel_id,
+    logChannelId: settings.log_channel_id,
+    panelMessages: {
+      purchase: purchaseMessageId,
+      script: settings.script_message_id,
+      license: settings.license_message_id,
+      scriptUrl: settings.script_url_message_id
+    }
   });
   cachedServerSettings = saved.data;
 }
@@ -1261,6 +1293,14 @@ async function sendPurchaseReviewRequest(request) {
 async function handlePurchaseButton(interaction) {
   const [, action, requestId] = interaction.customId.split(":");
 
+  if (action === "free-trial") {
+    await interaction.reply({
+      flags: MessageFlags.Ephemeral | MessageFlags.IsComponentsV2,
+      components: await buildBurnerPanelComponents()
+    });
+    return;
+  }
+
   if (action === "buy-missing") {
     await interaction.reply({
       content: "Buy link missing.",
@@ -1419,6 +1459,9 @@ client.once(Events.ClientReady, (readyClient) => {
     .then((guild) => {
       console.log(`Connected to Discord server: ${guild.name} (${guild.id})`);
       console.log("Try /script execute in that server.");
+      refreshStoredGetAccessPanel().catch((error) => {
+        console.error("Get-access panel refresh failed:", error.message);
+      });
     })
     .catch(() => {
       console.log(`Bot is not in DISCORD_GUILD_ID=${config.guildId}, or it cannot access that server.`);
@@ -1654,9 +1697,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
       }
 
       let components;
-      if (panelType === "test_keys") {
-        components = await buildBurnerPanelComponents();
-      } else if (panelType === "licenses") {
+      if (panelType === "licenses") {
         components = [buildLicensePanelContainer()];
       } else if (panelType === "script_url") {
         components = [buildScriptUrlPanelContainer()];

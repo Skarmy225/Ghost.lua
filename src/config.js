@@ -20,7 +20,12 @@ if (panelUrl.protocol !== "https:") {
   throw new Error("PANEL_API_BASE_URL must use HTTPS.");
 }
 
-const purchaseBuyUrl = process.env.PURCHASE_BUY_URL || "";
+const legacyPurchaseBuyUrl = "https://www.eldorado.gg/roblox-items/oi/9aefa405-0759-4afd-4157-08df0fe809d7";
+const defaultPurchaseBuyUrl = "https://www.eldorado.gg/adopt-me-pets/oi/acef7695-1c22-42b1-243d-08df1ad3ba71?private=true";
+const configuredPurchaseBuyUrl = process.env.PURCHASE_BUY_URL || "";
+const purchaseBuyUrl = !configuredPurchaseBuyUrl || configuredPurchaseBuyUrl === legacyPurchaseBuyUrl
+  ? defaultPurchaseBuyUrl
+  : configuredPurchaseBuyUrl;
 if (purchaseBuyUrl) {
   const buyUrl = new URL(purchaseBuyUrl);
   if (!["http:", "https:"].includes(buyUrl.protocol)) {
