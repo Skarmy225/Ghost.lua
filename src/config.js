@@ -21,6 +21,7 @@ if (panelUrl.protocol !== "https:") {
 
 const legacyPurchaseBuyUrl = "https://www.eldorado.gg/roblox-items/oi/9aefa405-0759-4afd-4157-08df0fe809d7";
 const defaultPurchaseBuyUrl = "https://www.eldorado.gg/adopt-me-pets/oi/acef7695-1c22-42b1-243d-08df1ad3ba71?private=true";
+const defaultFreeTrialUrl = "https://ghost-lootlabs-gate.vercel.app";
 const configuredPurchaseBuyUrl = process.env.PURCHASE_BUY_URL || "";
 const purchaseBuyUrl = !configuredPurchaseBuyUrl || configuredPurchaseBuyUrl === legacyPurchaseBuyUrl
   ? defaultPurchaseBuyUrl
@@ -30,6 +31,10 @@ if (purchaseBuyUrl) {
   if (!["http:", "https:"].includes(buyUrl.protocol)) {
     throw new Error("PURCHASE_BUY_URL must use HTTP or HTTPS.");
   }
+}
+const freeTrialUrl = process.env.FREE_TRIAL_URL || defaultFreeTrialUrl;
+if (!["http:", "https:"].includes(new URL(freeTrialUrl).protocol)) {
+  throw new Error("FREE_TRIAL_URL must use HTTP or HTTPS.");
 }
 
 const defaultScriptCommandRoleIds = "1524932297562918942";
@@ -51,6 +56,7 @@ export const config = {
   purchaseRoleId: process.env.PURCHASE_ROLE_ID || defaultPurchaseRoleId,
   burnerRoleId: process.env.BURNER_ROLE_ID || defaultBurnerRoleId,
   purchaseBuyUrl,
+  freeTrialUrl,
   panelApiBaseUrl: panelUrl.origin,
   panelApiToken: process.env.PANEL_API_TOKEN,
   vercelAutomationBypassSecret: process.env.VERCEL_AUTOMATION_BYPASS_SECRET || "",

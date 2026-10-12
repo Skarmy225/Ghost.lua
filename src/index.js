@@ -320,9 +320,9 @@ function buildPurchasePanelContainer() {
       .setLabel("Check Purchase")
       .setStyle(ButtonStyle.Primary),
     new ButtonBuilder()
-      .setCustomId("purchase:free-trial")
+      .setURL(config.freeTrialUrl)
       .setLabel("Free Trial")
-      .setStyle(ButtonStyle.Secondary)
+      .setStyle(ButtonStyle.Link)
   );
 
   return new ContainerBuilder()
