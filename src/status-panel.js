@@ -49,7 +49,9 @@ export function createStatusManager({ client, isAdmin, hasAnyRole, logAction }) 
     if (!force && cached && Date.now() - loadedAt < 5000) return cached;
     if (!loading) {
       loading = getServiceStatus().then((result) => {
-        cached = { version: result.version, data: result.data || defaultStatusState() };
+        if (!cached || result.version >= cached.version) {
+          cached = { version: result.version, data: result.data || defaultStatusState() };
+        }
         loadedAt = Date.now();
         return cached;
       }).finally(() => { loading = null; });
