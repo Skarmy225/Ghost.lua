@@ -248,6 +248,20 @@ export function getServerSettings({ guildId }) {
   });
 }
 
+export function getServiceStatus() {
+  return requestPanel(`/api/discord-${getProductRoute()}-service-status-get`, {
+    method: "POST",
+    body: JSON.stringify({ guildId: config.guildId })
+  });
+}
+
+export function saveServiceStatus({ version, state }) {
+  return requestPanel(`/api/discord-${getProductRoute()}-service-status-save`, {
+    method: "POST",
+    body: JSON.stringify({ guildId: config.guildId, version, state })
+  });
+}
+
 export function saveServerSettings({ guildId, accessChannelId, adminChannelId, logChannelId, panelMessages }) {
   return requestPanel(`/api/discord-${getProductRoute()}-server-settings-save`, {
     method: "POST",

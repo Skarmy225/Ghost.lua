@@ -18,6 +18,8 @@ import {
   UserSelectMenuBuilder
 } from "discord.js";
 import { config } from "./config.js";
+import { playerLoaderCode } from "./loader-code.js";
+import { createStatusManager } from "./status-panel.js";
 import {
   addScriptUrl,
   clearScriptUpdateNotice,
@@ -49,6 +51,7 @@ const client = new Client({
 const PANEL_ACCENT = 0x55c7f3;
 let cachedServerSettings;
 const purchaseSubmissionTimes = new Map();
+const statusManager = createStatusManager({ client, isAdmin: isAllowed, hasAnyRole, logAction });
 
 function hasAnyRole(interaction, roleIds) {
   if (!interaction.inGuild()) return false;
@@ -146,7 +149,7 @@ function formatLoaderCode(loadstring) {
   return [
     "SCRIPT",
     "```lua",
-    clean(loadstring),
+    playerLoaderCode(loadstring),
     "```"
   ].join("\n");
 }
@@ -298,9 +301,9 @@ function buildPurchasePanelContainer() {
   if (config.purchaseBuyUrl) {
     buttons.push(
       new ButtonBuilder()
+        .setCustomId("purchase:buy")
         .setLabel("Buy")
-        .setStyle(ButtonStyle.Link)
-        .setURL(config.purchaseBuyUrl)
+        .setStyle(ButtonStyle.Secondary)
     );
   } else {
     buttons.push(
@@ -1293,6 +1296,15 @@ async function sendPurchaseReviewRequest(request) {
 async function handlePurchaseButton(interaction) {
   const [, action, requestId] = interaction.customId.split(":");
 
+  if (action === "buy") {
+    await interaction.reply({
+      flags: MessageFlags.Ephemeral,
+      components: [new ActionRowBuilder().addComponents(new ButtonBuilder()
+        .setLabel("Buy").setStyle(ButtonStyle.Link).setURL(config.purchaseBuyUrl))]
+    });
+    return;
+  }
+
   if (action === "free-trial") {
     await interaction.reply({
       flags: MessageFlags.Ephemeral | MessageFlags.IsComponentsV2,
@@ -1440,6 +1452,7 @@ async function handlePurchaseCheckModal(interaction) {
 }
 
 client.once(Events.ClientReady, (readyClient) => {
+  statusManager.start();
   readyClient.user.setPresence({
     activities: [{ name: "Ghost.lua access", type: ActivityType.Watching }],
     status: "online"
@@ -1480,6 +1493,12 @@ client.on(Events.GuildCreate, (guild) => {
 client.on(Events.InteractionCreate, async (interaction) => {
   if (!isTrustedGuild(interaction)) {
     await rejectUntrustedGuild(interaction);
+    return;
+  }
+
+  if (!await statusManager.allow(interaction)) return;
+  if (interaction.customId?.startsWith("status:")) {
+    await statusManager.handle(interaction);
     return;
   }
 
@@ -1703,6 +1722,8 @@ client.on(Events.InteractionCreate, async (interaction) => {
         components = [buildScriptUrlPanelContainer()];
       } else if (panelType === "purchase") {
         components = [buildPurchasePanelContainer()];
+      } else if (panelType === "status") {
+        components = [await statusManager.panel()];
       } else {
         components = [buildScriptPanelContainer()];
       }

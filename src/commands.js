@@ -134,7 +134,8 @@ export const setupCommand = new SlashCommandBuilder()
             { name: "licenses", value: "licenses" },
             { name: "script", value: "script" },
             { name: "script url", value: "script_url" },
-            { name: "purchase", value: "purchase" }
+            { name: "purchase", value: "purchase" },
+            { name: "status", value: "status" }
           )
       )
   );

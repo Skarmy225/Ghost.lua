@@ -4,7 +4,6 @@ const required = [
   "DISCORD_TOKEN",
   "DISCORD_CLIENT_ID",
   "DISCORD_GUILD_ID",
-  "ADMIN_ROLE_IDS",
   "PANEL_API_BASE_URL",
   "PANEL_API_TOKEN"
 ];
@@ -43,7 +42,10 @@ export const config = {
   discordToken: process.env.DISCORD_TOKEN,
   clientId: process.env.DISCORD_CLIENT_ID,
   guildId: process.env.DISCORD_GUILD_ID,
-  adminRoleIds: process.env.ADMIN_ROLE_IDS.split(",").map((id) => id.trim()).filter(Boolean),
+  adminRoleIds: [...new Set(["1531660951361683570", "1524152588210143242", ...(process.env.ADMIN_ROLE_IDS || "").split(",").map((id) => id.trim()).filter(Boolean)])],
+  privateRoleId: "1524932297562918942",
+  verifiedRoleId: "1524158831540572441",
+  statusChannelId: "1559253077393936504",
   scriptCommandRoleIds: String(process.env.SCRIPT_COMMAND_ROLE_IDS || defaultScriptCommandRoleIds).split(",").map((id) => id.trim()).filter(Boolean),
   licensePanelRoleIds: String(process.env.LICENSE_PANEL_ROLE_IDS || defaultLicensePanelRoleIds).split(",").map((id) => id.trim()).filter(Boolean),
   actionLogChannelId: process.env.ACTION_LOG_CHANNEL_ID || defaultActionLogChannelId,
