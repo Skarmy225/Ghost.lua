@@ -20,6 +20,7 @@ import {
 import { config } from "./config.js";
 import { playerLoaderCode } from "./loader-code.js";
 import { parseCountableLog } from "./log-counter.js";
+import { createStatsLoader } from "./stats-loader.js";
 import { createStatusManager } from "./status-panel.js";
 import {
   addScriptUrl,
@@ -914,25 +915,17 @@ async function handleBurnerScriptChoice(interaction) {
   }
 }
 
-async function loadLicensePanelData(userId) {
-  const stats = await getUserStats({ discordUserId: userId });
-  try {
+const loadLicensePanelData = createStatsLoader({
+  getStats: (userId) => getUserStats({ discordUserId: userId }),
+  getLicense: (userId) => getUserLicense({ discordUserId: userId }),
+  getFreeKey: async (userId) => {
     const url = new URL("/api/lookup", config.freeTrialUrl);
     url.searchParams.set("d", userId);
-    const response = await fetch(url, { signal: AbortSignal.timeout(12000), redirect: "error" });
+    const response = await fetch(url, { signal: AbortSignal.timeout(3000), redirect: "error" });
     if (!response.ok) throw new Error(`Gate lookup returned ${response.status}`);
-    stats.freeKey = await response.json();
-  } catch (error) {
-    console.error("Free key lookup failed:", error.message);
+    return response.json();
   }
-  try {
-    const license = await getUserLicense({ discordUserId: userId });
-    return { license, stats };
-  } catch (error) {
-    if (error.statusCode === 404) return { license: null, stats };
-    throw error;
-  }
-}
+});
 
 function countParserOptions() {
   return {
