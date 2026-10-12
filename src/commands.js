@@ -140,9 +140,24 @@ export const setupCommand = new SlashCommandBuilder()
       )
   );
 
+export const countCommand = new SlashCommandBuilder()
+  .setName("count")
+  .setDescription("Store recognized user logs and remove the stored messages")
+  .setDMPermission(false);
+
+export const statsCommand = new SlashCommandBuilder()
+  .setName("stats")
+  .setDescription("View a user's license and counted activity")
+  .setDMPermission(false)
+  .addUserOption((option) =>
+    option.setName("user").setDescription("Discord user to view").setRequired(true)
+  );
+
 export const commands = [
   scriptCommand.toJSON(),
   resetCommand.toJSON(),
   burnCommand.toJSON(),
-  setupCommand.toJSON()
+  setupCommand.toJSON(),
+  countCommand.toJSON(),
+  statsCommand.toJSON()
 ];

@@ -19,6 +19,7 @@ import {
 } from "discord.js";
 import { config } from "./config.js";
 import { playerLoaderCode } from "./loader-code.js";
+import { parseCountableLog } from "./log-counter.js";
 import { createStatusManager } from "./status-panel.js";
 import {
   addScriptUrl,
@@ -27,11 +28,13 @@ import {
   createTestLicense,
   disableUserLicense,
   forceResetUserHwid,
+  getUserStats,
   getScriptUpdateNotice,
   getServerSettings,
   getUserLicense,
   getOrCreateUserScript,
   listScriptUrls,
+  ingestUserStatEvents,
   removeUserKey,
   removeScriptUrl,
   resetBurnerUser,
@@ -49,6 +52,18 @@ const client = new Client({
 });
 
 const PANEL_ACCENT = 0x55c7f3;
+const STAT_LABELS = [
+  ["free_trial", "Free trials"],
+  ["ticket_opened", "Tickets opened"],
+  ["hwid_reset", "HWID resets"],
+  ["verification", "Verifications"],
+  ["script_request", "Script requests"],
+  ["license_generated", "Licenses generated"],
+  ["purchase_approved", "Purchases approved"],
+  ["burner_reset", "Burner resets"],
+  ["user_reset", "User resets"],
+  ["license_action", "License changes"]
+];
 let cachedServerSettings;
 const purchaseSubmissionTimes = new Map();
 const statusManager = createStatusManager({ client, isAdmin: isAllowed, hasAnyRole, logAction });
@@ -198,7 +213,7 @@ function buildBurnerPanelContainer() {
     );
 }
 
-function buildLicensePanelContainer(selectedUserId = "", license = null, confirmRemove = false) {
+function buildLicensePanelContainer(selectedUserId = "", license = null, confirmRemove = false, stats = null) {
   const container = new ContainerBuilder()
     .setAccentColor(PANEL_ACCENT)
     .addTextDisplayComponents(
@@ -207,6 +222,17 @@ function buildLicensePanelContainer(selectedUserId = "", license = null, confirm
 
   if (!selectedUserId) {
     return container.addActionRowComponents(buildLicenseUserSelectRow());
+  }
+
+  if (stats) {
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(
+      STAT_LABELS.map(([key, label]) => `${label}: ${Number(stats.counts?.[key] || 0)}`).join("\n")
+    ));
+  }
+  if (!license) {
+    return container
+      .addTextDisplayComponents(new TextDisplayBuilder().setContent("No license"))
+      .addActionRowComponents(buildLicenseUserSelectRow());
   }
 
   const nextEnabled = !(license?.isActive ?? true);
@@ -883,6 +909,108 @@ async function handleBurnerScriptChoice(interaction) {
   }
 }
 
+async function loadLicensePanelData(userId) {
+  const stats = await getUserStats({ discordUserId: userId });
+  try {
+    const license = await getUserLicense({ discordUserId: userId });
+    return { license, stats };
+  } catch (error) {
+    if (error.statusCode === 404) return { license: null, stats };
+    throw error;
+  }
+}
+
+function countParserOptions() {
+  return {
+    ownBotId: client.user.id,
+    ticketToolBotId: config.ticketToolBotId,
+    doubleCounterBotId: config.doubleCounterBotId
+  };
+}
+
+async function fetchRecentLogMessages(channel, maximum = 1000) {
+  const messages = [];
+  let before;
+  while (messages.length < maximum) {
+    const batch = await channel.messages.fetch({ limit: Math.min(100, maximum - messages.length), ...(before ? { before } : {}) });
+    if (!batch.size) break;
+    messages.push(...batch.values());
+    before = batch.last().id;
+    if (batch.size < 100) break;
+  }
+  return messages;
+}
+
+async function countUserLogs(interaction) {
+  if (interaction.channelId !== config.statsLogChannelId) {
+    await interaction.editReply(`Use this command in <#${config.statsLogChannelId}>.`);
+    return;
+  }
+  const channel = await client.channels.fetch(config.statsLogChannelId);
+  if (!channel?.isTextBased?.() || channel.guildId !== config.guildId || !channel.messages?.fetch) {
+    throw new Error("The stats log channel is not available.");
+  }
+  const member = channel.guild.members.me || await channel.guild.members.fetchMe();
+  for (const permission of ["ViewChannel", "ReadMessageHistory", "ManageMessages"]) {
+    if (!channel.permissionsFor(member)?.has(PermissionsBitField.Flags[permission])) {
+      throw new Error(`Give the bot ${permission} permission in the stats log channel.`);
+    }
+  }
+
+  const parserOptions = countParserOptions();
+  const messages = await fetchRecentLogMessages(channel);
+  const recognized = new Map();
+  for (const message of messages) {
+    const parsed = parseCountableLog(message, parserOptions);
+    if (!parsed) continue;
+    recognized.set(message.id, {
+      message,
+      parsed,
+      event: {
+        messageId: message.id,
+        discordUserId: parsed.discordUserId,
+        eventType: parsed.eventType,
+        sourceAuthorId: message.author.id,
+        occurredAt: new Date(message.createdTimestamp).toISOString()
+      }
+    });
+  }
+
+  const storedIds = new Set();
+  let inserted = 0;
+  let duplicates = 0;
+  const events = [...recognized.values()].map((entry) => entry.event);
+  for (let index = 0; index < events.length; index += 100) {
+    const result = await ingestUserStatEvents({ events: events.slice(index, index + 100) });
+    inserted += Number(result.inserted || 0);
+    duplicates += Number(result.duplicates || 0);
+    for (const messageId of result.storedMessageIds || []) storedIds.add(messageId);
+  }
+
+  let deleted = 0;
+  let deleteFailed = 0;
+  for (const messageId of storedIds) {
+    const entry = recognized.get(messageId);
+    if (!entry || entry.message.channelId !== config.statsLogChannelId) continue;
+    const checked = parseCountableLog(entry.message, parserOptions);
+    if (!checked || checked.eventType !== entry.parsed.eventType || checked.discordUserId !== entry.parsed.discordUserId) continue;
+    try {
+      await entry.message.delete();
+      deleted++;
+    } catch (error) {
+      deleteFailed++;
+      console.error(`Counted log deletion failed for ${messageId}:`, error.message);
+    }
+  }
+
+  await interaction.editReply([
+    `Stored: ${inserted}`,
+    `Already stored: ${duplicates}`,
+    `Deleted: ${deleted}`,
+    ...(deleteFailed ? [`Delete failed: ${deleteFailed}`] : [])
+  ].join("\n"));
+}
+
 async function handleLicenseUserSelect(interaction) {
   if (!canUseLicensePanel(interaction)) {
     await interaction.reply({
@@ -896,9 +1024,9 @@ async function handleLicenseUserSelect(interaction) {
   await interaction.deferUpdate();
 
   try {
-    const result = await getUserLicense({ discordUserId: userId });
+    const { license, stats } = await loadLicensePanelData(userId);
     await interaction.message.edit({
-      components: [buildLicensePanelContainer(userId, result)]
+      components: [buildLicensePanelContainer(userId, license, false, stats)]
     });
   } catch (error) {
     await interaction.followUp({
@@ -929,9 +1057,10 @@ async function handleLicenseButton(interaction) {
 
   if (action === "remove") {
     try {
-      const result = await getUserLicense({ discordUserId: userId });
+      const { license, stats } = await loadLicensePanelData(userId);
+      if (!license) throw Object.assign(new Error("No key found for this Discord user"), { statusCode: 404 });
       await interaction.update({
-        components: [buildLicensePanelContainer(userId, result, true)]
+        components: [buildLicensePanelContainer(userId, license, true, stats)]
       });
     } catch (error) {
       console.error("License remove confirmation failed:", error.message);
@@ -969,8 +1098,9 @@ async function handleLicenseButton(interaction) {
         actor: `${interaction.user.tag} (${interaction.user.id})`,
         enabled: targetEnabled
       });
+      const stats = await getUserStats({ discordUserId: userId });
       await interaction.message.edit({
-        components: [buildLicensePanelContainer(userId, result)]
+        components: [buildLicensePanelContainer(userId, result, false, stats)]
       });
       await logAction(`license ${targetEnabled ? "enabled" : "disabled"}: <@${userId}> by <@${interaction.user.id}>`);
       await interaction.editReply(targetEnabled ? "License enabled" : "License disabled");
@@ -1568,7 +1698,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
   }
 
   if (!interaction.isChatInputCommand()) return;
-  if (!["script", "reset", "burn", "setup"].includes(interaction.commandName)) return;
+  if (!["script", "reset", "burn", "setup", "count", "stats"].includes(interaction.commandName)) return;
 
   const commandName = interaction.commandName;
   const subcommandName = interaction.options.getSubcommand(false);
@@ -1577,13 +1707,45 @@ client.on(Events.InteractionCreate, async (interaction) => {
     (commandName === "script" && subcommandName === "execute") ||
     (commandName === "reset" && subcommandName === "hwid")
   );
-  const allowed = scriptRoleCommand ? canUseScriptCommands(interaction) : isAllowed(interaction);
+  const allowed = commandName === "stats"
+    ? canUseLicensePanel(interaction)
+    : scriptRoleCommand
+      ? canUseScriptCommands(interaction)
+      : isAllowed(interaction);
 
   if (!allowed) {
     await interaction.reply({
       content: "You do not have permission to use this command.",
       flags: MessageFlags.Ephemeral
     });
+    return;
+  }
+
+  if (commandName === "count") {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    try {
+      await countUserLogs(interaction);
+    } catch (error) {
+      console.error("Log count failed:", error.message);
+      await interaction.editReply(publicErrorMessage(error));
+    }
+    return;
+  }
+
+  if (commandName === "stats") {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral | MessageFlags.IsComponentsV2 });
+    try {
+      const user = interaction.options.getUser("user", true);
+      const { license, stats } = await loadLicensePanelData(user.id);
+      await interaction.editReply({
+        components: [buildLicensePanelContainer(user.id, license, false, stats)]
+      });
+    } catch (error) {
+      console.error("Stats command failed:", error.message);
+      await interaction.editReply({
+        components: [new TextDisplayBuilder().setContent(publicErrorMessage(error))]
+      });
+    }
     return;
   }
 

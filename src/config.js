@@ -42,6 +42,8 @@ const defaultLicensePanelRoleIds = "1524152421381570700";
 const defaultActionLogChannelId = "1548792581142483076";
 const defaultPurchaseRoleId = "1524932297562918942";
 const defaultBurnerRoleId = "1547660569597706330";
+const defaultTicketToolBotId = "1506999581722804274";
+const defaultDoubleCounterBotId = "703886990948565003";
 
 export const config = {
   discordToken: process.env.DISCORD_TOKEN,
@@ -53,8 +55,11 @@ export const config = {
   scriptCommandRoleIds: String(process.env.SCRIPT_COMMAND_ROLE_IDS || defaultScriptCommandRoleIds).split(",").map((id) => id.trim()).filter(Boolean),
   licensePanelRoleIds: String(process.env.LICENSE_PANEL_ROLE_IDS || defaultLicensePanelRoleIds).split(",").map((id) => id.trim()).filter(Boolean),
   actionLogChannelId: process.env.ACTION_LOG_CHANNEL_ID || defaultActionLogChannelId,
+  statsLogChannelId: "1548792581142483076",
   purchaseRoleId: process.env.PURCHASE_ROLE_ID || defaultPurchaseRoleId,
   burnerRoleId: process.env.BURNER_ROLE_ID || defaultBurnerRoleId,
+  ticketToolBotId: process.env.TICKET_TOOL_BOT_ID || defaultTicketToolBotId,
+  doubleCounterBotId: process.env.DOUBLE_COUNTER_BOT_ID || defaultDoubleCounterBotId,
   purchaseBuyUrl,
   freeTrialUrl,
   panelApiBaseUrl: panelUrl.origin,
