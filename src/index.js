@@ -49,7 +49,12 @@ import {
 } from "./panel-api.js";
 
 const client = new Client({
-  intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent]
+  intents: [GatewayIntentBits.Guilds, ...(config.ticketMonitoringEnabled
+    ? [GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent] : [])]
+});
+
+client.on(Events.Error, (error) => {
+  console.error("Discord client error:", error.message);
 });
 
 const PANEL_ACCENT = 0x55c7f3;
@@ -1604,6 +1609,9 @@ async function handlePurchaseCheckModal(interaction) {
 }
 
 client.once(Events.ClientReady, (readyClient) => {
+  if (!config.ticketMonitoringEnabled) {
+    console.log("Automatic ticket stats monitoring is off. Enable Message Content Intent in Discord and set TICKET_MONITORING_ENABLED=true to enable it.");
+  }
   statusManager.start();
   readyClient.user.setPresence({
     activities: [{ name: "Ghost.lua access", type: ActivityType.Watching }],
@@ -1989,4 +1997,14 @@ server.listen(config.port, () => {
   console.log(`Health check listening on port ${config.port}`);
 });
 
-await client.login(config.discordToken);
+try {
+  await client.login(config.discordToken);
+} catch (error) {
+  console.error("Discord login failed:", error.message);
+  if (/intent|4014/i.test(String(error.message))) {
+    console.error("Enable Message Content Intent in Discord Developer Portal, or set TICKET_MONITORING_ENABLED=false in Northflank.");
+  }
+  client.destroy();
+  server.close();
+  process.exitCode = 1;
+}

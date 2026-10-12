@@ -47,6 +47,7 @@ const defaultDoubleCounterBotId = "703886990948565003";
 
 export const config = {
   discordToken: process.env.DISCORD_TOKEN,
+  ticketMonitoringEnabled: process.env.TICKET_MONITORING_ENABLED === "true",
   clientId: process.env.DISCORD_CLIENT_ID,
   guildId: process.env.DISCORD_GUILD_ID,
   adminRoleIds: [...new Set(["1531660951361683570", "1524152588210143242", ...(process.env.ADMIN_ROLE_IDS || "").split(",").map((id) => id.trim()).filter(Boolean)])],
