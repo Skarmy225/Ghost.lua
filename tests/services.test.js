@@ -167,9 +167,8 @@ test("status editing persists drafts, rejects stale saves, applies gates, and cl
     assert.match(stale.followUpResponse.content, /changed/);
     assert.equal(stale.followUpResponse.flags, MessageFlags.Ephemeral);
     await manager.handle(interaction("status:apply:1:offline:0"));
-    await manager.syncChannel();
     assert.equal(saved.data.active.id, "offline");
-    assert.equal(channel.name, offline.name);
+    assert.equal(channel.name, offline.name, "Update Status must finish the channel sync before responding");
     assert.ok(channel.topic.startsWith("Original topic"));
     assert.equal(deleted, 3);
     assert.ok(messages.has("other"));

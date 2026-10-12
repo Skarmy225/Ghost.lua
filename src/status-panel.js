@@ -102,7 +102,10 @@ export function createStatusManager({ client, isAdmin, hasAnyRole, logAction }) 
   }
 
   async function syncChannel() {
-    if (syncing) return syncing;
+    if (syncing) {
+      await syncing;
+      return syncChannel();
+    }
     syncing = (async () => {
       const record = await load(true);
       if (!record.data.changedAt) return;
@@ -246,7 +249,7 @@ export function createStatusManager({ client, isAdmin, hasAnyRole, logAction }) 
           loadedAt = Date.now();
           await logAction(`status ${action}: ${safeName(changedName)} by <@${interaction.user.id}>`);
           await refreshPanels(interaction.channel, record).catch((error) => console.error("Status panel refresh failed:", error.message));
-          if (action === "apply") scheduleSync();
+          if (action === "apply") await syncChannel();
         }
       }
       const payload = { components: [buildStatusPanel(record, selected.id, flags)], allowedMentions: { parse: [] } };
