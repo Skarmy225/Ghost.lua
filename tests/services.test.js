@@ -17,12 +17,12 @@ test("offline blocks every service and every non-admin role combination", () => 
   }
 });
 
-test("private status enables script and HWID services; their handlers enforce paid roles", () => {
+test("private status independently enables only script and HWID", () => {
   for (const service of ["script", "hwid"]) {
     assert.equal(serviceDenial(privateStatus, service, privateUser), "");
     assert.equal(serviceDenial(privateStatus, service, verified), "");
   }
-  for (const service of ["freeTrial", "purchases", "staffTools"]) {
+  for (const service of ["freeTrial", "purchases"]) {
     assert.notEqual(serviceDenial(privateStatus, service, privateUser), "");
   }
 });
@@ -34,14 +34,14 @@ test("verified membership is not a service gate, including legacy saved flags", 
     assert.equal(serviceDenial(legacy, "purchases", roles), "");
   }
   assert.equal("verifiedAccess" in online.services, false);
-  assert.deepEqual(Object.keys(SERVICES), ["script", "freeTrial", "privateAccess", "purchases", "hwid"]);
+  assert.deepEqual(Object.keys(SERVICES), ["script", "freeTrial", "purchases", "hwid"]);
+  assert.equal("privateAccess" in online.services, false);
 });
 
 test("online preserves customer and staff service access; each switch is enforced", () => {
   for (const service of ["freeTrial", "purchases"]) assert.equal(serviceDenial(online, service, verified), "");
   for (const service of ["script", "hwid"]) assert.equal(serviceDenial(online, service, privateUser), "");
-  assert.equal(serviceDenial(online, "staffTools", { staff: true }), "");
-  for (const service of ["script", "hwid", "freeTrial", "purchases", "staffTools"]) {
+  for (const service of ["script", "hwid", "freeTrial", "purchases"]) {
     const custom = structuredClone(online);
     custom.services[service] = false;
     assert.notEqual(serviceDenial(custom, service, privateUser), "");
@@ -110,7 +110,8 @@ test("status editing persists drafts, rejects stale saves, applies gates, and cl
   let deleted = 0;
   for (let i = 0; i < 12; i++) messages.set(String(i), {
     author: { id: "bot" }, createdTimestamp: i, embeds: [{ footer: { text: `ghost-service-status:${i}` } }], components: [],
-    async delete() { deleted++; messages.delete(String(i)); }
+    async delete() { deleted++; messages.delete(String(i)); },
+    async edit(payload) { this.embeds = payload.embeds; }
   });
   messages.set("other", { author: { id: "person" }, createdTimestamp: 0, embeds: [], components: [], delete() { throw new Error("Must not delete user messages"); } });
   const channel = {
@@ -140,11 +141,11 @@ test("status editing persists drafts, rejects stale saves, applies gates, and cl
     await manager.handle(denied);
     assert.match(denied.response.content, /Only admins/);
     assert.equal(saved.version, 0);
-    const selection = interaction("status:services:0:online:255", ["script", "privateAccess", "hwid"]);
+    const selection = interaction("status:services:0:online:255", ["script", "hwid"]);
     await manager.handle(selection);
     assert.equal(saved.version, 0, "Changing a selector must not apply access restrictions");
-    assert.match(selection.response.components[0].toJSON().components[1].components[0].custom_id, /:203$/,
-      "Visible switches must preserve hidden interactions and moderator flags and remove the old verified bit");
+    assert.match(selection.response.components[0].toJSON().components[1].components[0].custom_id, /:195$/,
+      "Visible switches must preserve hidden offline and moderator flags and remove old access bits");
     const unpaid = interaction("script:choose-execute", [], false);
     unpaid.roles = [];
     assert.equal(await manager.allow(unpaid), false);
@@ -167,6 +168,8 @@ test("status editing persists drafts, rejects stale saves, applies gates, and cl
     assert.ok(channel.topic.startsWith("Original topic"));
     assert.equal(deleted, 3);
     assert.ok(messages.has("other"));
+    assert.equal(messages.get("new").embeds[0].fields, undefined);
+    assert.equal((messages.get("new").embeds[0].description.match(/Get script/g) || []).length, 1);
     const member = interaction("burner:get-script", [], false);
     member.roles = ["1524158831540572441"];
     assert.equal(await manager.allow(member), false);

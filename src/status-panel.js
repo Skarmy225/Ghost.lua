@@ -79,10 +79,7 @@ export function createStatusManager({ client, isAdmin, hasAnyRole, logAction }) 
       clearTimeout(deadline);
     }
     const service = serviceForInteraction(interaction);
-    const denial = serviceDenial(record.data.active, service, {
-      admin: false,
-      privateUser: hasAnyRole(interaction, [config.privateRoleId])
-    });
+    const denial = serviceDenial(record.data.active, service, { admin: false });
     if (denial) return reject(interaction, denial);
     if (["script", "hwid"].includes(service) && !hasAnyRole(interaction, config.scriptCommandRoleIds)) {
       return reject(interaction, "You do not have permission to use this command.");
@@ -120,22 +117,27 @@ export function createStatusManager({ client, isAdmin, hasAnyRole, logAction }) 
         const embeds = notice.embeds.map((embed) => embed.toJSON ? embed.toJSON() : { ...embed });
         const original = JSON.stringify(embeds);
         const visibleLines = (text) => text.split("\n").filter((line) =>
-          !/Moderator tools|Bot interactions|Verified user access/.test(line)).join("\n");
+          !/Moderator tools|Bot interactions|Verified user access|Private user access/.test(line)).join("\n");
         for (const embed of embeds) {
-          if (embed.description) embed.description = visibleLines(embed.description).trim() || "Status updated.";
-          embed.fields = embed.fields?.map((field) => field.name === "Services"
-            ? { ...field, value: visibleLines(field.value) || "No services enabled." } : field);
+          const serviceField = embed.fields?.find((field) => field.name === "Services");
+          const timestamp = embed.description?.match(/<t:\d+:F>/)?.[0] || "";
+          const services = visibleLines(serviceField?.value || embed.description || "").split("\n")
+            .filter((line) => /Get script|Free trial|Purchases|HWID reset/.test(line));
+          embed.description = [...new Set(services), ...(timestamp ? ["", timestamp] : [])].join("\n") || "Status updated.";
+          embed.fields = embed.fields?.filter((field) => field.name !== "Services");
         }
         if (JSON.stringify(embeds) !== original) await notice.edit({ embeds });
       }
       if (!ownNotices.some((message) => message.embeds.some((embed) => embed.footer?.text === marker))) {
-        const detail = changes.length
-          ? changes.map(({ key, enabled }) => `${enabled ? "🟢" : "🔴"} ${SERVICES[key]}: ${enabled ? "ON" : "OFF"}`).join("\n")
-          : "Status updated.";
+        const effective = effectiveServices(active.services);
+        const serviceList = serviceKeys.map((key) => {
+          const changed = changes.some((change) => change.key === key);
+          const line = `${effective[key] ? "🟢" : "🔴"} ${SERVICES[key]}: ${effective[key] ? "ON" : "OFF"}`;
+          return changed ? `**${line}**` : line;
+        }).join("\n");
         const embed = new EmbedBuilder().setTitle(active.name)
           .setColor(active.services.interactions ? 0x55c7f3 : 0xed4245)
-          .setDescription(`${detail}\n\n<t:${Math.floor(changedAt / 1000)}:F>`)
-          .addFields({ name: "Services", value: serviceKeys.map((key) => `${effectiveServices(active.services)[key] ? "🟢" : "🔴"} ${SERVICES[key]}`).join("\n") })
+          .setDescription(`${serviceList}\n\n<t:${Math.floor(changedAt / 1000)}:F>`)
           .setTimestamp(changedAt).setFooter({ text: marker });
         ownNotices.unshift(await channel.send({ embeds: [embed], allowedMentions: { parse: [] } }));
       }
