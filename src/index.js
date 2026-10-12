@@ -48,7 +48,7 @@ import {
 } from "./panel-api.js";
 
 const client = new Client({
-  intents: [GatewayIntentBits.Guilds]
+  intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent]
 });
 
 const PANEL_ACCENT = 0x55c7f3;
@@ -228,6 +228,11 @@ function buildLicensePanelContainer(selectedUserId = "", license = null, confirm
     container.addTextDisplayComponents(new TextDisplayBuilder().setContent(
       STAT_LABELS.map(([key, label]) => `${label}: ${Number(stats.counts?.[key] || 0)}`).join("\n")
     ));
+    if (stats.freeKey) {
+      container.addTextDisplayComponents(new TextDisplayBuilder().setContent(
+        `Free key: ${stats.freeKey.claimed ? (stats.freeKey.live ? "Live" : "Expired") : "Tasks not completed"}\nFree key attempts: ${Number(stats.freeKey.attempts || 0)}`
+      ));
+    }
   }
   if (!license) {
     return container
@@ -346,9 +351,9 @@ function buildPurchasePanelContainer() {
       .setLabel("Check Purchase")
       .setStyle(ButtonStyle.Primary),
     new ButtonBuilder()
-      .setURL(config.freeTrialUrl)
+      .setCustomId("purchase:free-trial")
       .setLabel("Free Trial")
-      .setStyle(ButtonStyle.Link)
+      .setStyle(ButtonStyle.Secondary)
   );
 
   return new ContainerBuilder()
@@ -912,6 +917,15 @@ async function handleBurnerScriptChoice(interaction) {
 async function loadLicensePanelData(userId) {
   const stats = await getUserStats({ discordUserId: userId });
   try {
+    const url = new URL("/api/lookup", config.freeTrialUrl);
+    url.searchParams.set("d", userId);
+    const response = await fetch(url, { signal: AbortSignal.timeout(12000), redirect: "error" });
+    if (!response.ok) throw new Error(`Gate lookup returned ${response.status}`);
+    stats.freeKey = await response.json();
+  } catch (error) {
+    console.error("Free key lookup failed:", error.message);
+  }
+  try {
     const license = await getUserLicense({ discordUserId: userId });
     return { license, stats };
   } catch (error) {
@@ -1448,9 +1462,12 @@ async function handlePurchaseButton(interaction) {
   }
 
   if (action === "free-trial") {
+    const url = new URL("/api/start", config.freeTrialUrl);
+    url.searchParams.set("d", interaction.user.id);
     await interaction.reply({
-      flags: MessageFlags.Ephemeral | MessageFlags.IsComponentsV2,
-      components: await buildBurnerPanelComponents()
+      flags: MessageFlags.Ephemeral,
+      components: [new ActionRowBuilder().addComponents(new ButtonBuilder()
+        .setLabel("Free Trial").setStyle(ButtonStyle.Link).setURL(url.toString()))]
     });
     return;
   }
@@ -1624,6 +1641,29 @@ client.once(Events.ClientReady, (readyClient) => {
     });
 });
 
+client.on(Events.MessageCreate, async (message) => {
+  if (message.guildId !== config.guildId || !config.statsLogChannelIds.includes(message.channelId)) return;
+  const parsed = parseCountableLog(message, countParserOptions());
+  if (parsed?.eventType !== "ticket_opened") return;
+  try {
+    await ingestUserStatEvents({ events: [{
+      messageId: message.id,
+      discordUserId: parsed.discordUserId,
+      eventType: parsed.eventType,
+      sourceAuthorId: message.author.id,
+      occurredAt: new Date(message.createdTimestamp).toISOString()
+    }] });
+    await message.reply({
+      allowedMentions: { parse: [], repliedUser: false },
+      components: [new ActionRowBuilder().addComponents(new ButtonBuilder()
+        .setCustomId(`ticket-stats:${parsed.discordUserId}`)
+        .setLabel("View Stats").setStyle(ButtonStyle.Secondary))]
+    });
+  } catch (error) {
+    console.error("Ticket stats button failed:", error.message);
+  }
+});
+
 client.on(Events.GuildCreate, (guild) => {
   if (guild.id !== config.guildId) {
     guild.leave().catch((error) => {
@@ -1639,6 +1679,21 @@ client.on(Events.InteractionCreate, async (interaction) => {
   }
 
   if (!await statusManager.allow(interaction)) return;
+  if (interaction.isButton() && interaction.customId.startsWith("ticket-stats:")) {
+    if (!canUseLicensePanel(interaction)) {
+      await interaction.reply({ content: "You do not have permission to view stats.", flags: MessageFlags.Ephemeral });
+      return;
+    }
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral | MessageFlags.IsComponentsV2 });
+    try {
+      const userId = interaction.customId.split(":")[1];
+      const { license, stats } = await loadLicensePanelData(userId);
+      await interaction.editReply({ components: [buildLicensePanelContainer(userId, license, false, stats)] });
+    } catch (error) {
+      await interaction.editReply({ components: [new TextDisplayBuilder().setContent(publicErrorMessage(error))] });
+    }
+    return;
+  }
   if (interaction.customId?.startsWith("status:")) {
     await statusManager.handle(interaction);
     return;
