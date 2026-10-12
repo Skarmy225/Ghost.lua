@@ -17,15 +17,24 @@ test("offline blocks every service and every non-admin role combination", () => 
   }
 });
 
-test("private status only allows private scripts and HWID reset, including mixed roles", () => {
+test("private status enables script and HWID services; their handlers enforce paid roles", () => {
   for (const service of ["script", "hwid"]) {
     assert.equal(serviceDenial(privateStatus, service, privateUser), "");
-    assert.notEqual(serviceDenial(privateStatus, service, verified), "");
-    assert.notEqual(serviceDenial(privateStatus, service, { staff: true }), "");
+    assert.equal(serviceDenial(privateStatus, service, verified), "");
   }
   for (const service of ["freeTrial", "purchases", "staffTools"]) {
     assert.notEqual(serviceDenial(privateStatus, service, privateUser), "");
   }
+});
+
+test("verified membership is not a service gate, including legacy saved flags", () => {
+  const legacy = { ...online, services: { ...online.services, verifiedAccess: false } };
+  for (const roles of [{}, verified, { staff: true }]) {
+    assert.equal(serviceDenial(legacy, "freeTrial", roles), "");
+    assert.equal(serviceDenial(legacy, "purchases", roles), "");
+  }
+  assert.equal("verifiedAccess" in online.services, false);
+  assert.deepEqual(Object.keys(SERVICES), ["script", "freeTrial", "privateAccess", "purchases", "hwid"]);
 });
 
 test("online preserves customer and staff service access; each switch is enforced", () => {
@@ -79,7 +88,8 @@ test("status panel fits Discord component limits and serializes empty/full servi
       for (const part of row.components) assert.ok(part.custom_id.length <= 100);
     }
     assert.equal(rows[2].components[0].options.filter((option) => option.default).length,
-      Object.values(preset.services).filter(Boolean).length);
+      Object.keys(SERVICES).filter((key) => preset.services[key]).length);
+    assert.deepEqual(rows[2].components[0].options.map((option) => option.value), Object.keys(SERVICES));
   }
 });
 
@@ -130,9 +140,16 @@ test("status editing persists drafts, rejects stale saves, applies gates, and cl
     await manager.handle(denied);
     assert.match(denied.response.content, /Only admins/);
     assert.equal(saved.version, 0);
-    const selection = interaction("status:services:0:online:255", ["interactions", "script", "privateAccess", "hwid"]);
+    const selection = interaction("status:services:0:online:255", ["script", "privateAccess", "hwid"]);
     await manager.handle(selection);
     assert.equal(saved.version, 0, "Changing a selector must not apply access restrictions");
+    assert.match(selection.response.components[0].toJSON().components[1].components[0].custom_id, /:203$/,
+      "Visible switches must preserve hidden interactions and moderator flags and remove the old verified bit");
+    const unpaid = interaction("script:choose-execute", [], false);
+    unpaid.roles = [];
+    assert.equal(await manager.allow(unpaid), false);
+    assert.match(unpaid.response.content, /permission/);
+    assert.equal(await manager.allow(interaction("burner:get-script", [], false)), true);
     const add = interaction("status:add:0:online:75");
     await manager.handle(add);
     assert.equal(add.modal.custom_id, "status:create:0:online:75");

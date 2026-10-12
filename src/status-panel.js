@@ -5,12 +5,12 @@ import {
   TextDisplayBuilder, TextInputBuilder, TextInputStyle
 } from "discord.js";
 import { config } from "./config.js";
-import { getServiceStatus, saveServiceStatus } from "./panel-api.js";
-import { defaultStatusState, effectiveServices, SERVICES, serviceChanges, serviceDenial, serviceForInteraction } from "./service-policy.js";
+import { getServiceStatus, saveServiceStatus, getServerSettings } from "./panel-api.js";
+import { defaultStatusState, effectiveServices, SERVICES, STATUS_FLAG_BITS, serviceChanges, serviceDenial, serviceForInteraction } from "./service-policy.js";
 
 const serviceKeys = Object.keys(SERVICES);
-const maskOf = (flags) => serviceKeys.reduce((mask, key, index) => mask | (flags[key] ? 1 << index : 0), 0);
-const flagsOf = (mask) => Object.fromEntries(serviceKeys.map((key, index) => [key, Boolean(mask & (1 << index))]));
+const maskOf = (flags) => Object.entries(STATUS_FLAG_BITS).reduce((mask, [key, bit]) => mask | (flags[key] ? bit : 0), 0);
+const flagsOf = (mask) => Object.fromEntries(Object.entries(STATUS_FLAG_BITS).map(([key, bit]) => [key, Boolean(mask & bit)]));
 const safeName = (name) => name.replace(/([*_~`|>])/g, "\\$1").replace(/@/g, "@\u200b");
 
 export function buildStatusPanel(record, selectedId = record.data.active.id, draftFlags) {
@@ -81,9 +81,7 @@ export function createStatusManager({ client, isAdmin, hasAnyRole, logAction }) 
     const service = serviceForInteraction(interaction);
     const denial = serviceDenial(record.data.active, service, {
       admin: false,
-      privateUser: hasAnyRole(interaction, [config.privateRoleId]),
-      verified: hasAnyRole(interaction, [config.verifiedRoleId]),
-      staff: hasAnyRole(interaction, config.licensePanelRoleIds)
+      privateUser: hasAnyRole(interaction, [config.privateRoleId])
     });
     if (denial) return reject(interaction, denial);
     if (["script", "hwid"].includes(service) && !hasAnyRole(interaction, config.scriptCommandRoleIds)) {
@@ -112,11 +110,24 @@ export function createStatusManager({ client, isAdmin, hasAnyRole, logAction }) 
       const record = await load(true);
       if (!record.data.changedAt) return;
       const channel = await channelForStatus();
-      const { active, changedAt, changes } = record.data;
+      const { active, changedAt } = record.data;
+      const changes = record.data.changes.filter(({ key }) => serviceKeys.includes(key));
       const marker = `ghost-service-status:${changedAt}`;
       const messages = await channel.messages.fetch({ limit: 100 });
       const ownNotices = [...messages.values()].filter((message) => message.author.id === client.user.id &&
         message.embeds.some((embed) => embed.footer?.text?.startsWith("ghost-service-status:")));
+      for (const notice of ownNotices) {
+        const embeds = notice.embeds.map((embed) => embed.toJSON ? embed.toJSON() : { ...embed });
+        const original = JSON.stringify(embeds);
+        const visibleLines = (text) => text.split("\n").filter((line) =>
+          !/Moderator tools|Bot interactions|Verified user access/.test(line)).join("\n");
+        for (const embed of embeds) {
+          if (embed.description) embed.description = visibleLines(embed.description).trim() || "Status updated.";
+          embed.fields = embed.fields?.map((field) => field.name === "Services"
+            ? { ...field, value: visibleLines(field.value) || "No services enabled." } : field);
+        }
+        if (JSON.stringify(embeds) !== original) await notice.edit({ embeds });
+      }
       if (!ownNotices.some((message) => message.embeds.some((embed) => embed.footer?.text === marker))) {
         const detail = changes.length
           ? changes.map(({ key, enabled }) => `${enabled ? "🟢" : "🔴"} ${SERVICES[key]}: ${enabled ? "ON" : "OFF"}`).join("\n")
@@ -196,7 +207,7 @@ export function createStatusManager({ client, isAdmin, hasAnyRole, logAction }) 
         if (!selected) throw new Error("That status was removed. Select another status.");
         if (action === "services") {
           if (interaction.values.some((key) => !serviceKeys.includes(key))) throw new Error("Invalid service selection.");
-          flags = Object.fromEntries(serviceKeys.map((key) => [key, interaction.values.includes(key)]));
+          flags = { ...flags, ...Object.fromEntries(serviceKeys.map((key) => [key, interaction.values.includes(key)])) };
         } else {
           const state = structuredClone(record.data);
           let changedName = selected.name;
@@ -219,7 +230,7 @@ export function createStatusManager({ client, isAdmin, hasAnyRole, logAction }) 
             if (action === "apply") {
               await channelForStatus();
               const changes = serviceChanges(state.active.services, flags);
-              if (changes.length || state.active.name !== selected.name || !state.changedAt) {
+              if (changes.length || Object.keys(STATUS_FLAG_BITS).some((key) => state.active.services[key] !== flags[key]) || state.active.name !== selected.name || !state.changedAt) {
                 state.changedAt = Math.max(Date.now(), state.changedAt + 1);
                 state.changes = changes;
                 state.active = structuredClone(selected);
@@ -249,7 +260,14 @@ export function createStatusManager({ client, isAdmin, hasAnyRole, logAction }) 
     allow, handle, syncChannel,
     async panel() { return buildStatusPanel(await load(true)); },
     start() {
-      load(true).then(scheduleSync).catch((error) => console.error("Status load failed:", error.message));
+      load(true).then(async (record) => {
+        scheduleSync();
+        const settings = await getServerSettings({ guildId: config.guildId });
+        for (const channelId of new Set([settings.data?.admin_channel_id, config.statusChannelId].filter(Boolean))) {
+          const channel = await client.channels.fetch(channelId);
+          if (channel?.guildId === config.guildId) await refreshPanels(channel, record);
+        }
+      }).catch((error) => console.error("Status load or panel refresh failed:", error.message));
       timer = setInterval(scheduleSync, 60000);
       timer.unref();
     },

@@ -1,17 +1,17 @@
 export const SERVICES = {
-  interactions: "Bot interactions",
   script: "Get script",
   freeTrial: "Free trial",
   privateAccess: "Private user access",
-  verifiedAccess: "Verified user access",
   purchases: "Purchases",
-  hwid: "HWID reset",
-  staffTools: "Moderator tools"
+  hwid: "HWID reset"
 };
 
+// Keep existing component bit positions so already-open panels remain safe to use.
+export const STATUS_FLAG_BITS = { interactions: 1, script: 2, freeTrial: 4, privateAccess: 8, purchases: 32, hwid: 64, staffTools: 128 };
+
 export function defaultStatusState() {
-  const online = Object.fromEntries(Object.keys(SERVICES).map((key) => [key, true]));
-  const offline = Object.fromEntries(Object.keys(SERVICES).map((key) => [key, false]));
+  const online = Object.fromEntries(Object.keys(STATUS_FLAG_BITS).map((key) => [key, true]));
+  const offline = Object.fromEntries(Object.keys(STATUS_FLAG_BITS).map((key) => [key, false]));
   const presets = [
     { id: "online", name: "🟢・ONLINE・🟢", services: online },
     { id: "offline", name: "🔴・OFFLINE・🔴", services: offline },
@@ -33,17 +33,14 @@ export function serviceForInteraction(interaction) {
   return "staffTools";
 }
 
-export function serviceDenial(active, service, { admin, privateUser, verified, staff }) {
+export function serviceDenial(active, service, { admin, privateUser }) {
   if (admin) return "";
   const off = `Services are ${active.name}.`;
   const flags = active.services;
   if (!flags.interactions) return off;
-  if (!flags[service]) return `${SERVICES[service]} is unavailable. ${off}`;
-  // Private members commonly also have the verified role. Their private access takes priority.
+  if (!flags[service]) return SERVICES[service] ? `${SERVICES[service]} is unavailable. ${off}` : off;
   if (privateUser) return flags.privateAccess ? "" : `Private user access is unavailable. ${off}`;
-  if (staff && flags.staffTools) return "";
-  if (verified) return flags.verifiedAccess ? "" : `Verified user access is unavailable. ${off}`;
-  return "You need the verified role to use this service.";
+  return "";
 }
 
 export function serviceChanges(previous, next) {
@@ -57,7 +54,5 @@ export function effectiveServices(flags) {
   const effective = Object.fromEntries(Object.keys(SERVICES).map((key) => [key, flags.interactions && flags[key]]));
   effective.script &&= effective.privateAccess;
   effective.hwid &&= effective.privateAccess;
-  effective.freeTrial &&= effective.privateAccess || effective.verifiedAccess;
-  effective.purchases &&= effective.privateAccess || effective.verifiedAccess;
   return effective;
 }
