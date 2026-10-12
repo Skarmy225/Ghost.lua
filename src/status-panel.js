@@ -192,8 +192,8 @@ export function createStatusManager({ client, isAdmin, hasAnyRole, logAction }) 
       await interaction.showModal(modal);
       return;
     }
-    const privateMessage = interaction.message?.flags?.has(MessageFlags.Ephemeral) && !interaction.isModalSubmit();
-    if (privateMessage) await interaction.deferUpdate();
+    const updatesPanel = !interaction.isModalSubmit() || interaction.isFromMessage?.();
+    if (updatesPanel) await interaction.deferUpdate();
     else await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     let record;
     try {
@@ -249,12 +249,21 @@ export function createStatusManager({ client, isAdmin, hasAnyRole, logAction }) 
           if (action === "apply") scheduleSync();
         }
       }
-      await interaction.editReply({ flags: MessageFlags.IsComponentsV2, components: [buildStatusPanel(record, selected.id, flags)], allowedMentions: { parse: [] } });
+      const payload = { components: [buildStatusPanel(record, selected.id, flags)], allowedMentions: { parse: [] } };
+      if (!updatesPanel) payload.flags = MessageFlags.IsComponentsV2;
+      await interaction.editReply(payload);
     } catch (error) {
       console.error("Status action failed:", error.message);
       const message = error.statusCode >= 500 ? "Status could not be saved. Try again." : error.message;
-      await interaction.editReply({ flags: MessageFlags.IsComponentsV2, components: [new TextDisplayBuilder().setContent(message),
-        ...(record ? [buildStatusPanel(record)] : [])], allowedMentions: { parse: [] } });
+      if (updatesPanel) {
+        if (record) {
+          await interaction.editReply({ components: [buildStatusPanel(record)], allowedMentions: { parse: [] } });
+        }
+        await interaction.followUp({ content: message, flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
+      } else {
+        await interaction.editReply({ flags: MessageFlags.IsComponentsV2, components: [new TextDisplayBuilder().setContent(message),
+          ...(record ? [buildStatusPanel(record)] : [])], allowedMentions: { parse: [] } });
+      }
     }
   }
 

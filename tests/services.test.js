@@ -129,11 +129,13 @@ test("status editing persists drafts, rejects stale saves, applies gates, and cl
   const interaction = (customId, values = [], admin = true) => ({
     customId, values, admin, channel, user: { id: "actor" },
     isButton: () => !["select", "services", "create"].includes(customId.split(":")[1]),
-    isModalSubmit: () => customId.startsWith("status:create"), isAutocomplete: () => false,
+    isModalSubmit: () => customId.startsWith("status:create"), isFromMessage: () => true, isAutocomplete: () => false,
     fields: { getTextInputValue: () => "Maintenance" },
-    async deferReply(options) { assert.equal(options.flags, MessageFlags.Ephemeral); },
+    async deferUpdate() { this.usedDeferUpdate = true; },
+    async deferReply(options) { this.usedDeferReply = true; assert.equal(options.flags, MessageFlags.Ephemeral); },
     async reply(payload) { this.response = payload; },
     async editReply(payload) { this.response = payload; return payload; },
+    async followUp(payload) { this.followUpResponse = payload; },
     async showModal(modal) { this.modal = modal.toJSON(); }
   });
   try {
@@ -143,6 +145,8 @@ test("status editing persists drafts, rejects stale saves, applies gates, and cl
     assert.equal(saved.version, 0);
     const selection = interaction("status:services:0:online:255", ["script", "hwid"]);
     await manager.handle(selection);
+    assert.equal(selection.usedDeferUpdate, true);
+    assert.equal(selection.usedDeferReply, undefined);
     assert.equal(saved.version, 0, "Changing a selector must not apply access restrictions");
     assert.match(selection.response.components[0].toJSON().components[1].components[0].custom_id, /:195$/,
       "Visible switches must preserve hidden offline and moderator flags and remove old access bits");
@@ -160,7 +164,8 @@ test("status editing persists drafts, rejects stale saves, applies gates, and cl
     const stale = interaction("status:apply:0:offline:0");
     await manager.handle(stale);
     assert.equal(saved.version, 1);
-    assert.match(stale.response.components[0].toJSON().content, /changed/);
+    assert.match(stale.followUpResponse.content, /changed/);
+    assert.equal(stale.followUpResponse.flags, MessageFlags.Ephemeral);
     await manager.handle(interaction("status:apply:1:offline:0"));
     await manager.syncChannel();
     assert.equal(saved.data.active.id, "offline");
@@ -179,7 +184,7 @@ test("status editing persists drafts, rejects stale saves, applies gates, and cl
     const removeActive = interaction("status:remove:2:offline:0");
     await manager.handle(removeActive);
     assert.equal(saved.version, 2);
-    assert.match(removeActive.response.components[0].toJSON().content, /Switch to another/);
+    assert.match(removeActive.followUpResponse.content, /Switch to another/);
     assert.equal(logs.length, 2);
   } finally {
     manager.stop();
