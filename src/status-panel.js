@@ -146,13 +146,9 @@ export function createStatusManager({ client, isAdmin, hasAnyRole, logAction }) 
       }
       ownNotices.sort((a, b) => b.createdTimestamp - a.createdTimestamp);
       for (const old of ownNotices.slice(10)) await old.delete();
-      // Discord can queue channel renames. Access restrictions are already saved and enforced.
-      const renameMarker = `ghost-service-status:${changedAt}`;
-      if (channel.topic?.includes(renameMarker)) return;
-      await channel.setName(active.name, "Ghost service status updated");
-      if (typeof channel.setTopic === "function") {
-        const topic = (channel.topic || "").replace(/\s*ghost-service-status:\d+/g, "").trim();
-        await channel.setTopic(`${topic.slice(0, 940)}\n${renameMarker}`.trim());
+      // Name/topic edits share a strict Discord sub-limit, so do not spend a second edit on a marker.
+      if (channel.name !== active.name) {
+        await channel.setName(active.name, "Ghost service status updated");
       }
     })().finally(() => { syncing = null; });
     return syncing;

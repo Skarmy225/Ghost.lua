@@ -117,6 +117,8 @@ test("status editing persists drafts, rejects stale saves, applies gates, and cl
   };
   const messages = new Map();
   let deleted = 0;
+  let renamed = 0;
+  let topicEdits = 0;
   for (let i = 0; i < 12; i++) messages.set(String(i), {
     author: { id: "bot" }, createdTimestamp: i, embeds: [{ footer: { text: `ghost-service-status:${i}` } }], components: [],
     async delete() { deleted++; messages.delete(String(i)); },
@@ -130,7 +132,7 @@ test("status editing persists drafts, rejects stale saves, applies gates, and cl
       const message = { author: { id: "bot" }, createdTimestamp: Date.now(), embeds: payload.embeds.map((embed) => embed.toJSON()), components: [] };
       messages.set("new", message); return message;
     },
-    async setName(name) { this.name = name; }, async setTopic(topic) { this.topic = topic; }
+    async setName(name) { renamed++; this.name = name; }, async setTopic(topic) { topicEdits++; this.topic = topic; }
   };
   const client = { user: { id: "bot" }, channels: { fetch: async () => channel } };
   const logs = [];
@@ -178,7 +180,11 @@ test("status editing persists drafts, rejects stale saves, applies gates, and cl
     await manager.handle(interaction("status:apply:1:offline:0"));
     assert.equal(saved.data.active.id, "offline");
     assert.equal(channel.name, offline.name, "Update Status must finish the channel sync before responding");
-    assert.ok(channel.topic.startsWith("Original topic"));
+    assert.equal(renamed, 1);
+    assert.equal(channel.topic, "Original topic");
+    assert.equal(topicEdits, 0, "Status sync must not consume Discord's channel-edit limit on topic markers");
+    await manager.syncChannel();
+    assert.equal(renamed, 1, "An unchanged status name must not be sent to Discord again");
     assert.equal(deleted, 3);
     assert.ok(messages.has("other"));
     assert.equal(messages.get("new").embeds[0].fields, undefined);
