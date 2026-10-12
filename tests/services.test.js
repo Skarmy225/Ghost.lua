@@ -9,7 +9,7 @@ const verified = { verified: true };
 const privateUser = { privateUser: true, verified: true };
 
 test("offline blocks every service and every non-admin role combination", () => {
-  for (const service of Object.keys(SERVICES)) {
+  for (const service of Object.keys(SERVICES).filter((key) => key !== "externalScript")) {
     for (const roles of [verified, privateUser, { staff: true }, { ...privateUser, staff: true }, {}]) {
       assert.match(serviceDenial(offline, service, roles), /OFFLINE/);
       assert.equal(serviceDenial(offline, service, { ...roles, admin: true }), "");
@@ -34,7 +34,7 @@ test("verified membership is not a service gate, including legacy saved flags", 
     assert.equal(serviceDenial(legacy, "purchases", roles), "");
   }
   assert.equal("verifiedAccess" in online.services, false);
-  assert.deepEqual(Object.keys(SERVICES), ["script", "freeTrial", "purchases", "hwid"]);
+  assert.deepEqual(Object.keys(SERVICES), ["script", "externalScript", "freeTrial", "purchases", "hwid"]);
   assert.equal("privateAccess" in online.services, false);
 });
 
@@ -65,6 +65,15 @@ test("status draft changes do not modify active services until applied", () => {
   draft.presets[0].services.script = false;
   assert.equal(draft.active.services.script, true);
   assert.deepEqual(serviceChanges(online.services, draft.presets[0].services), [{ key: "script", enabled: false }]);
+});
+
+test("external script status is display-only and independent from bot interactions", () => {
+  const state = defaultStatusState().presets.find((preset) => preset.id === "offline");
+  state.services.externalScript = true;
+  assert.equal(serviceDenial(state, "externalScript", { admin: false }), "");
+  assert.deepEqual(serviceChanges({ ...state.services, externalScript: false }, state.services), [
+    { key: "externalScript", enabled: true }
+  ]);
 });
 
 test("every player loadstring uses the requested loader and preserves the actual key", () => {

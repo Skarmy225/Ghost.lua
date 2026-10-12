@@ -125,7 +125,7 @@ export function createStatusManager({ client, isAdmin, hasAnyRole, logAction }) 
           const serviceField = embed.fields?.find((field) => field.name === "Services");
           const timestamp = embed.description?.match(/<t:\d+:F>/)?.[0] || "";
           const services = visibleLines(serviceField?.value || embed.description || "").split("\n")
-            .filter((line) => /Get script|Free trial|Purchases|HWID reset/.test(line));
+            .filter((line) => /Get script|Script|Free trial|Purchases|HWID reset/.test(line));
           embed.description = [...new Set(services), ...(timestamp ? ["", timestamp] : [])].join("\n") || "Status updated.";
           embed.fields = embed.fields?.filter((field) => field.name !== "Services");
         }
