@@ -5,6 +5,7 @@ import { parseCountableLog } from "../src/log-counter.js";
 const ids = {
   ownBotId: "1547954845154148393",
   ticketToolBotId: "1506999581722804274",
+  ticketKingBotId: "710034409214181396",
   doubleCounterBotId: "703886990948565003",
 };
 const message = (authorId, content = "", embeds = []) => ({ author: { id: authorId }, content, embeds });
@@ -34,6 +35,9 @@ test("external logs require the official bot ID, a success phrase, and one unamb
   const ticket = [{ title: "Ticket created", fields: [{ name: "Ticket Owner", value: "<@1524158831540572441>" }] }];
   assert.deepEqual(parseCountableLog(message(ids.ticketToolBotId, "", ticket), ids),
     { eventType: "ticket_opened", discordUserId: "1524158831540572441" });
+  assert.deepEqual(parseCountableLog(message(ids.ticketKingBotId, "", ticket), ids),
+    { eventType: "ticket_opened", discordUserId: "1524158831540572441" });
+  assert.equal(parseCountableLog(message(ids.ticketKingBotId, "", [{ title: "Ticket closed", description: "<@1524158831540572441>" }]), ids), null);
   assert.equal(parseCountableLog(message("999999999999999999", "", ticket), ids), null);
 });
 

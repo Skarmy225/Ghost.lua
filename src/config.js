@@ -56,6 +56,8 @@ export const config = {
   licensePanelRoleIds: String(process.env.LICENSE_PANEL_ROLE_IDS || defaultLicensePanelRoleIds).split(",").map((id) => id.trim()).filter(Boolean),
   actionLogChannelId: process.env.ACTION_LOG_CHANNEL_ID || defaultActionLogChannelId,
   statsLogChannelId: "1548792581142483076",
+  statsLogChannelIds: ["1548792581142483076", "1542554204307193977", "1542559023424077824"],
+  ticketKingBotId: process.env.TICKET_KING_BOT_ID || "710034409214181396",
   purchaseRoleId: process.env.PURCHASE_ROLE_ID || defaultPurchaseRoleId,
   burnerRoleId: process.env.BURNER_ROLE_ID || defaultBurnerRoleId,
   ticketToolBotId: process.env.TICKET_TOOL_BOT_ID || defaultTicketToolBotId,

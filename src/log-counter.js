@@ -35,7 +35,7 @@ function externalUserId(message, text) {
   return uniqueIds.length === 1 ? uniqueIds[0] : "";
 }
 
-export function parseCountableLog(message, { ownBotId, ticketToolBotId, doubleCounterBotId }) {
+export function parseCountableLog(message, { ownBotId, ticketToolBotId, ticketKingBotId, doubleCounterBotId }) {
   const authorId = String(message.author?.id || "");
   const content = String(message.content || "").trim();
 
@@ -52,7 +52,7 @@ export function parseCountableLog(message, { ownBotId, ticketToolBotId, doubleCo
   const discordUserId = externalUserId(message, text);
   if (!discordUserId) return null;
 
-  if (authorId === ticketToolBotId && /(?:ticket.{0,40}(?:created|opened)|(?:created|opened).{0,40}ticket)/i.test(text)) {
+  if ([ticketToolBotId, ticketKingBotId].filter(Boolean).includes(authorId) && /(?:ticket.{0,40}(?:created|opened)|(?:created|opened).{0,40}ticket)/i.test(text)) {
     return { eventType: "ticket_opened", discordUserId };
   }
   if (authorId === doubleCounterBotId &&

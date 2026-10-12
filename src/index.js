@@ -924,6 +924,7 @@ function countParserOptions() {
   return {
     ownBotId: client.user.id,
     ticketToolBotId: config.ticketToolBotId,
+    ticketKingBotId: config.ticketKingBotId,
     doubleCounterBotId: config.doubleCounterBotId
   };
 }
@@ -946,34 +947,44 @@ async function countUserLogs(interaction) {
     await interaction.editReply(`Use this command in <#${config.statsLogChannelId}>.`);
     return;
   }
-  const channel = await client.channels.fetch(config.statsLogChannelId);
-  if (!channel?.isTextBased?.() || channel.guildId !== config.guildId || !channel.messages?.fetch) {
-    throw new Error("The stats log channel is not available.");
-  }
-  const member = channel.guild.members.me || await channel.guild.members.fetchMe();
-  for (const permission of ["ViewChannel", "ReadMessageHistory", "ManageMessages"]) {
-    if (!channel.permissionsFor(member)?.has(PermissionsBitField.Flags[permission])) {
-      throw new Error(`Give the bot ${permission} permission in the stats log channel.`);
-    }
-  }
-
   const parserOptions = countParserOptions();
-  const messages = await fetchRecentLogMessages(channel);
   const recognized = new Map();
-  for (const message of messages) {
-    const parsed = parseCountableLog(message, parserOptions);
-    if (!parsed) continue;
-    recognized.set(message.id, {
-      message,
-      parsed,
-      event: {
-        messageId: message.id,
-        discordUserId: parsed.discordUserId,
-        eventType: parsed.eventType,
-        sourceAuthorId: message.author.id,
-        occurredAt: new Date(message.createdTimestamp).toISOString()
-      }
-    });
+  const skippedChannels = [];
+  for (const channelId of config.statsLogChannelIds) {
+    let channel;
+    try {
+      channel = await client.channels.fetch(channelId);
+    } catch {
+      skippedChannels.push(channelId);
+      continue;
+    }
+    if (!channel?.isTextBased?.() || channel.guildId !== config.guildId || !channel.messages?.fetch) {
+      skippedChannels.push(channelId);
+      continue;
+    }
+    const member = channel.guild.members.me || await channel.guild.members.fetchMe();
+    if (!["ViewChannel", "ReadMessageHistory", "ManageMessages"].every((permission) =>
+      channel.permissionsFor(member)?.has(PermissionsBitField.Flags[permission]))) {
+      skippedChannels.push(channelId);
+      continue;
+    }
+
+    const messages = await fetchRecentLogMessages(channel);
+    for (const message of messages) {
+      const parsed = parseCountableLog(message, parserOptions);
+      if (!parsed) continue;
+      recognized.set(message.id, {
+        message,
+        parsed,
+        event: {
+          messageId: message.id,
+          discordUserId: parsed.discordUserId,
+          eventType: parsed.eventType,
+          sourceAuthorId: message.author.id,
+          occurredAt: new Date(message.createdTimestamp).toISOString()
+        }
+      });
+    }
   }
 
   const storedIds = new Set();
@@ -991,7 +1002,7 @@ async function countUserLogs(interaction) {
   let deleteFailed = 0;
   for (const messageId of storedIds) {
     const entry = recognized.get(messageId);
-    if (!entry || entry.message.channelId !== config.statsLogChannelId) continue;
+    if (!entry || !config.statsLogChannelIds.includes(entry.message.channelId)) continue;
     const checked = parseCountableLog(entry.message, parserOptions);
     if (!checked || checked.eventType !== entry.parsed.eventType || checked.discordUserId !== entry.parsed.discordUserId) continue;
     try {
@@ -1007,7 +1018,8 @@ async function countUserLogs(interaction) {
     `Stored: ${inserted}`,
     `Already stored: ${duplicates}`,
     `Deleted: ${deleted}`,
-    ...(deleteFailed ? [`Delete failed: ${deleteFailed}`] : [])
+    ...(deleteFailed ? [`Delete failed: ${deleteFailed}`] : []),
+    ...(skippedChannels.length ? [`Unavailable channels: ${skippedChannels.map((id) => `<#${id}>`).join(", ")} (check View Channel, Read Message History and Manage Messages)`] : [])
   ].join("\n"));
 }
 
