@@ -25,3 +25,4 @@ try {
   }
   console.log('Migration: Discord transition completed');
 }catch(e){console.error(e.message);process.exitCode=1;}
+if (!process.exitCode) await import('./index.js');
