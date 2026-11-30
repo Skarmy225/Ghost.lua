@@ -6,7 +6,7 @@ Support-only replacement prepared for Northflank service `ghost-bot`, project `g
 
 ## What it does
 
-Private tickets with a form, up to three attachments, explicit AI and account-sharing consent, delayed AI answers, human takeover, transcript-before-delete, and owner-only Discord management. It does not include Ghostbot's keys, payments, purchase roles or account panel, as requested.
+One-click private AI tickets, no opening form or automatic opening answer, delayed answers to customer messages, human takeover, transcript-before-delete, and owner-only Discord management. It does not include Ghostbot's keys, payments, purchase roles or account panel, as requested.
 
 ## First deployment
 
@@ -33,9 +33,9 @@ For a local test, run `node tools/bootstrap.mjs` to create a private `.env` with
 - `/panel`: posts the customer support panel, owner only.
 - Panels expire after 15 minutes; AI key forms expire after 5 minutes. Reopen `/admin` when needed.
 
-DeepSeek is fixed for this deployment with a preset model and bounded usage defaults. A key name labels a saved credential; it is not an AI model name. AI assistance is optional per ticket. API keys travel through Discord's form submission and are stored encrypted; they are not prefilled, echoed, or placed in audit records. Users should not send secrets in ordinary messages.
+DeepSeek is fixed for this deployment with a preset model and bounded usage defaults. A key name labels a saved credential; it is not an AI model name. Opening the clearly labelled AI ticket opts into DeepSeek assistance. The AI waits for the customer's first message. API keys travel through Discord's form submission and are stored encrypted; they are not prefilled, echoed, or placed in audit records. Users should not send secrets in ordinary messages.
 
-Support notes provide verified product instructions and known fixes to the AI on each answer. They do not execute commands. Supabase is an optional, currently disabled account lookup, not a requirement for ticket support. Its account-sharing form field appears only when that integration is configured. The dashboard link is only a website shortcut, not an AI API URL.
+Support notes provide verified product instructions and known fixes to the AI on each answer. They do not execute commands. Supabase is an optional, currently disabled account lookup, not a requirement for ticket support. New tickets never share account data. The dashboard link is only a website shortcut, not an AI API URL.
 
 ## Persistence, backup and recovery
 
@@ -56,8 +56,8 @@ Before enabling, a database administrator must provision and verify SELECT-only 
 - Transcripts paginate every message, split into ~1.5 MB files, newest first. At 64 MB the operation stops and retains the channel. A failed upload or changed channel also retains the ticket. Partial upload parts may remain after a failure. Ordinary participants are frozen during closure; server administrators can bypass permissions.
 - Attachment links in transcripts can expire. This is a text transcript, not a permanent backup of attached binaries. Export required attachments separately before closure.
 - AI gets the saved opening description plus a recent context window (up to 20 messages and about 18,000 text characters), rather than an unbounded history. Full channel history remains in Discord until closure and in the transcript afterwards. No automatic long-term AI summarization is included.
-- Up to three recent attachments per answer: text/log/JSON/CSV files <=64 KB, cropped to 6,000 characters; PNG/JPEG/WebP <=2 MB with signature checks when `aiVision=true`. Vision requires a provider/model supporting OpenAI-format image input. Unsupported or expired files are marked unreadable, never silently described as understood. Opening uploads are limited to 4 MB each / 8 MB combined.
-- AI is off by default, and each customer must opt in. Account sharing defaults off. Submitted material is sent to the selected provider according to that provider's retention policy. Redaction catches common credential patterns, not every possible secret, personal detail or text embedded in an image.
+- Up to three recent attachments per answer: text/log/JSON/CSV files <=64 KB, cropped to 6,000 characters; PNG/JPEG/WebP <=2 MB with signature checks when `aiVision=true`. Vision requires a provider/model supporting OpenAI-format image input. Unsupported or expired files are marked unreadable, never silently described as understood. Attachments are sent directly in the ticket channel.
+- AI requires a saved active key. The opening panel discloses AI use before the customer clicks Open AI ticket. Account sharing stays off. Submitted material is sent to the selected provider according to that provider's retention policy. Redaction catches common credential patterns, not every possible secret, personal detail or text embedded in an image.
 - Default limits: 20 attempted provider calls per ticket, 100/day (UTC), two concurrent AI operations, 700 output tokens/call, one ticket/user, one creation per user/minute, and 100 open tickets. Failed attempts count. Configure the provider's own spending cap as well; request counts are not dollar limits.
 - AI has no tools, write-capable account functions, shell access or management credentials in its prompt. Prompt instructions reduce abuse but cannot guarantee correct or injection-proof answers. Refunds, payments, security warnings and uncertain claims belong with staff.
 - Knowledge files reload per answer. Owner `supportNotes` changes take effect without redeploy. Product claims from the original draft were replaced with conservative notes pending your approval.

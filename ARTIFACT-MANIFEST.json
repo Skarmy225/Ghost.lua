@@ -6,7 +6,7 @@
   "liveStatus": "CODE PATCHED - NOT VERIFIED",
   "checks": {
     "syntax": "passed",
-    "mockTestsPassed": 24,
+    "mockTestsPassed": 25,
     "npmAuditKnownAdvisories": 0
   },
   "originalZipSha256": "99227291f4848525f92ed5f91a5c5b9693b0a1bdc6b0b098a5dfcaa6d0ba0dda",
@@ -19,7 +19,7 @@
     "MIGRATION.md": "5a61b15d4310819c0069a93eaa9b8fa29beef5f7aafe2164f2bebef16756561d",
     "package-lock.json": "b201daae41f39d34c6d7a034508b4b977b8ad010695bdef1cf08130cb41a1689",
     "package.json": "9492c087277ceabdbdcf5a9f7f4babc8110ca6a1ba8619bc0765e84dffa5e6f4",
-    "README.md": "7590705d835560b0630c9cc4312868f2af42847d23a26f0e6d1dfa018704bcc9",
+    "README.md": "45e9eec1a14139f9755f37889df4aa652489ec0f8efc664a652d0a7f377dc7ea",
     "SECURITY-REVIEW.md": "a98db629d9bc3f591739cee6a4734e4f01236ed6332a371e23636ab5b7388955",
     "src/account.js": "89c1292fd257d23a3631e708c51ca39cc578cfc4b0d1b4a1a918ed5a8c177eb5",
     "src/admin.js": "8de00bc20eb80a43eb0bbb59bd7606166e58e1980cb266412f5a45d8f0f653b2",
@@ -33,10 +33,10 @@
     "src/security.js": "cd5d7391cae0d8594b77558794c4a28e04809ae31209ad210832feec3a7d122c",
     "src/settings.js": "48158e3a48fe72dbc602111c0814701ee349beccf3e9ff5dc7e1306b3b2e3a12",
     "src/store.js": "c9017bc63a41901f2af4d0aff75b2f1e51b0b35ca5beb1419e7764e56a8d2982",
-    "src/tickets.js": "c16d834eedd9528eda8918536f2eb5479955e367b74153d4af81fbfc68fb9005",
+    "src/tickets.js": "6fdbbf5bc2a071284eaa7b517f140b8e8a467fcfb62a116e985957bdb7e376e1",
     "src/transcripts.js": "9e249f0c881f74451997a05a624436c20f687c08f920cdbed1f01d2ba9deba63",
-    "src/ui.js": "c08350ea56c50b0b3cf6f8a1fe66b6e61529b68da67d44217e092011efa75e07",
-    "tests/security.test.js": "5799f8084145d9531a63818ccd386f990a9876bfb5dafe1bfd37eccb64c0d939",
+    "src/ui.js": "22dfab3f196385f70f501e038dc1aee802a425013c95e78a93ec6ab622bc099a",
+    "tests/security.test.js": "cefd7f57b6573f1eff524526a141558c45af31e58d8d0ec2ee8448e4f1f7f952",
     "tools/bootstrap.mjs": "402295dd3afbbefa802f4f58bf3334cdee5d4f19de10edecc72cc0f4f3eea90a",
     "tools/check.mjs": "9888ef7e5ea5ade8e1c346e751130b283bf23a297b70a79a5c594f7eccf16325"
   }

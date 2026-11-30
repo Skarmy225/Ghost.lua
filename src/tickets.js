@@ -4,9 +4,9 @@ import { askAI } from './ai.js';
 import { accountSummary } from './account.js';
 import { store, isOwner, reserveAiCall } from './settings.js';
 import { safeLog, signTicket, matches, redact } from './security.js';
-import { downloadAttachment, describeAttachments } from './attachments.js';
+import { describeAttachments } from './attachments.js';
 import { archiveTranscript } from './transcripts.js';
-import { FLAGS, STYLE, GREY, BLURPLE, PROBLEMS, text, sep, row, card, v2, v2Private, notice, ts, textsOf, field, ticketButtons, ticketModal, supportPanel } from './ui.js';
+import { FLAGS, STYLE, GREY, BLURPLE, text, sep, row, card, v2, v2Private, notice, ts, textsOf, ticketButtons, supportPanel } from './ui.js';
 
 let rest, botId = '', stopping = false;
 const aiOperations = new Set();
@@ -72,15 +72,7 @@ export async function onInteraction(i) {
     await rest.post(Routes.channelMessages(i.channel?.id ?? i.channel_id), {body: {...supportPanel(), allowed_mentions: {parse: []}}});
     return finish(i, notice('Panel posted', 'Customers can open tickets here.'));
   }
-  if (i.type === 3 && i.data?.custom_id === 'support:open') {
-    const existing = openTicketOf(user.id);
-    if (existing) {
-      try { await rest.get(Routes.channel(existing)); } catch(e) {if(e.status === 404){forgetChannel(existing);await store.save();}else throw e;}
-    }
-    if (openTicketOf(user.id)) return reply(i, notice('Existing ticket', `Continue in <#${existing}>.`));
-    return rest.post(Routes.interactionCallback(i.id, i.token), {body: {type: 9, data: ticketModal()}});
-  }
-  if (i.type === 5 && i.data?.custom_id === 'support:form') {
+  if (i.type === 3 && i.data?.custom_id === 'support:open' || i.type === 5 && i.data?.custom_id === 'support:form') {
     await defer(i);
     if (opening.has(user.id)) return finish(i, notice('Please wait', 'Your ticket is being opened.'));
     opening.add(user.id);
@@ -114,10 +106,6 @@ async function openTicket(i, user) {
     try { await rest.get(Routes.channel(existing)); return notice('Existing ticket', `Continue in <#${existing}>.`); }
     catch(e) { if (e.status === 404) { forgetChannel(existing); await store.save(); } else throw e; }
   }
-  const kind = String(field(i.data, 'kind')?.value || 'other');
-  const details = String(field(i.data, 'details')?.value || '').trim();
-  const share = field(i.data, 'share')?.value === true, consent = field(i.data, 'consent')?.value === true;
-  if (!Object.hasOwn(PROBLEMS, kind) || details.length < 10 || details.length > 1500) return notice('Invalid form', 'Check the problem type and description.');
   if (!config.staffRole || !config.ticketCategory || !config.logChannel) return notice('Support not configured', 'The owner must set the staff role, category and private log channel.');
   const roles = await rest.get(Routes.guildRoles(config.guildId));
   if (config.staffRole === config.guildId || !roles.some(r => r.id === config.staffRole)) return notice('Support unavailable', 'The staff role needs checking.');
@@ -131,24 +119,14 @@ async function openTicket(i, user) {
   const slug = (user.username || 'user').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0,20);
   const overwrites = [{id: config.guildId, type: 0, deny: String(VIEW)}, {id: user.id, type: 1, allow: ALLOW}, {id: botId, type: 1, allow: String(BigInt(ALLOW) | MANAGE)}, {id: config.staffRole, type: 0, allow: ALLOW}];
   let channel = await rest.post(Routes.guildChannels(config.guildId), {body: {name: `ticket-${slug}`, type: 0, topic: 'Lithium setup in progress', parent_id: config.ticketCategory, permission_overwrites: overwrites}});
-  const t = {owner: user.id, ai: consent && config.aiEnabled && !!config.aiKey, consent, share, aiCalls: 0, generation: 0, created: now, initialText: `Problem type: ${PROBLEMS[kind].label}\n${redact(details)}`, headerId: null};
+  const t = {owner: user.id, ai: config.aiEnabled && !!config.aiKey, consent: true, share: false, aiCalls: 0, generation: 0, created: now, initialText: '', headerId: null};
   store.data.tickets[channel.id] = t; await store.save();
   channel = await rest.patch(Routes.channel(channel.id), {body: {topic: topicText(channel.id, t)}}); rememberChannel(channel);
-  const files = []; let size = 0;
-  for (const id of (field(i.data, 'files')?.values || []).slice(0,3)) {
-    const a = i.data.resolved?.attachments?.[id];
-    try { const data = await downloadAttachment(a, Math.min(4_000_000, 8_000_000-size)); size += data.length; files.push({name: `${files.length}-${String(a.filename || 'file').replace(/[^\w.-]/g,'_').slice(0,100)}`, data}); }
-    catch { /* Rejected files are not sent to an AI. */ }
-  }
-  const account = share ? await accountSummary(user.id) : null;
-  const header = [text(`## Ticket: ${PROBLEMS[kind].label}\nOpened by <@${user.id}> ${ts(new Date())}`), sep(), text(`**What happened**\n${redact(details)}`)];
-  if (account) header.push(text(`Account: ${account}`));
-  for (const f of files) header.push({type: 13, file: {url: `attachment://${f.name}`}});
-  header.push(sep(), text(t.ai ? 'AI assistance enabled with your consent. Reply here or ask for a human.' : 'Staff-only ticket. AI will not process this conversation.'), ticketButtons(t.ai));
-  const message = await rest.post(Routes.channelMessages(channel.id), {body: {flags: FLAGS.V2, components: [card(header)], attachments: files.map((f,id)=>({id,filename:f.name})), allowed_mentions: {parse: []}}, files});
+  const header = [text(`## Support ticket\nOpened by <@${user.id}> ${ts(new Date())}`), sep(),
+    text(t.ai ? 'Describe your issue here. Lithium AI will reply after your message. Ticket text and supported attachments are sent to DeepSeek. You can request a human below.' : 'AI is not configured right now. You can request a human below.'), ticketButtons(t.ai)];
+  const message = await rest.post(Routes.channelMessages(channel.id), {body: {flags: FLAGS.V2, components: [card(header)], allowed_mentions: {parse: []}}});
   t.headerId = message.id; await store.save();
-  if (t.ai) answerSoon(channel.id, 0);
-  else await post(channel.id, [text(`<@&${config.staffRole}> new support ticket`)], BLURPLE, {roles: [config.staffRole]});
+  // Wait for the customer's message; never generate an answer just for opening a ticket.
   return notice('Ticket opened', `<#${channel.id}> is visible to you, staff and server administrators.`);
 }
 
@@ -187,7 +165,7 @@ export async function runAnswer(id) {
   } finally { clearInterval(typing); busy.delete(id); }
 }
 async function conversation(id, t) {
-  // The opening form persists separately, so it cannot fall out of a 100-message window.
+  // Keep legacy opening descriptions, but new tickets start with the customer's first message.
   const msgs = await rest.get(Routes.channelMessages(id), {query: new URLSearchParams({limit:'100'})});
   const recent = []; let budget = 18000, attachmentBudget = 3;
   for (const m of msgs.filter(m => m.id !== t.headerId).slice(0,20)) {
@@ -203,12 +181,12 @@ async function conversation(id, t) {
     }
   }
   const initial = {role:'user',content:t.initialText};
-  if (t.headerId && !recent.length && attachmentBudget) {
+  if (t.initialText && t.headerId && !recent.length && attachmentBudget) {
     const header = await rest.get(Routes.channelMessage(id,t.headerId)); const desc = await describeAttachments(header.attachments);
     const content = t.initialText + desc.text;
     initial.content = desc.images.length ? [{type:'text',text:content},...desc.images] : content;
   }
-  return [initial,...recent.reverse()];
+  return [...(t.initialText ? [initial] : []),...recent.reverse()];
 }
 async function closeTicket(id,t,actor) {
   t.closing=true; await setAi(id,t,false);

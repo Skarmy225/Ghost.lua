@@ -107,16 +107,34 @@ test('close keeps ticket and restores permission overwrites if transcript upload
   await tickets.onInteraction({type:3,id:'i',token:'fake',guild_id:config.guildId,channel_id:channel,member:{user:{id:customer}},data:{custom_id:'support:close-yes'}});
   assert.equal(deleted,false);assert.ok(store.data.tickets[channel]);assert.equal(t.ai,false);assert.equal(patches,2);delete store.data.tickets[channel];
 });
-test('two concurrent opening forms produce one ticket, with explicit private overwrites and opt-in AI',async()=>{
-  config.staffRole=staff;config.ticketCategory=category;config.logChannel=logs;let created=0;
-  const fake={get:async(route)=>route.endsWith('/roles')?[{id:staff}]:{guild_id:config.guildId,type:4},post:async(route,o)=>{
+test('one-click opening creates one private AI ticket without a modal or an opening AI call',async()=>{
+  config.staffRole=staff;config.ticketCategory=category;config.logChannel=logs;config.aiEnabled=true;config.aiKey='test-key';config.aiDailyLimit=100;
+  let created=0,topic='',history=[],apiCalls=0,payload;const bodies=[],posts=[];
+  const fake={get:async(route)=>route.endsWith('/roles')?[{id:staff}]:route===`/channels/${channel}/messages`?history:route===`/channels/${channel}`?{id:channel,guild_id:config.guildId,topic}:{guild_id:config.guildId,type:4},post:async(route,o)=>{
+    bodies.push(o?.body);posts.push(route);
     if(route===`/guilds/${config.guildId}/channels`){created++;await new Promise(r=>setTimeout(r,10));assert.ok(o.body.permission_overwrites.some(p=>p.id===config.guildId&&p.deny==='1024'));return {id:channel,guild_id:config.guildId};}return {id:'header'};
-  },patch:async(route,o)=>({id:channel,guild_id:config.guildId,...o.body})};
+  },patch:async(route,o)=>{if(o.body.topic)topic=o.body.topic;return {id:channel,guild_id:config.guildId,...o.body};}};
   tickets.initTickets(fake);tickets.setBotUser(config.appId);
-  const form={type:5,id:'i',token:'fake',guild_id:config.guildId,channel_id:'panel',member:{user:{id:customer,username:'tester'}},data:{custom_id:'support:form',components:[{component:{custom_id:'kind',value:'other'}},{component:{custom_id:'details',value:'A real test problem description'}}]}};
-  await Promise.all([tickets.onInteraction(form),tickets.onInteraction({...form,id:'i2'})]);
-  assert.equal(created,1);assert.equal(store.data.tickets[channel].ai,false);assert.equal(store.data.tickets[channel].share,false);
+  const click={type:3,id:'i',token:'fake',guild_id:config.guildId,channel_id:'panel',member:{user:{id:customer,username:'tester'}},data:{custom_id:'support:open'}};
+  const original=globalThis.fetch;globalThis.fetch=async(_,o)=>{apiCalls++;payload=JSON.parse(o.body);return new Response(JSON.stringify({choices:[{message:{content:'Helpful answer'}}]}));};
+  try {
+    await Promise.all([tickets.onInteraction(click),tickets.onInteraction({...click,id:'i2'})]);
+    await new Promise(r=>setTimeout(r,30));
+    assert.equal(created,1);assert.equal(store.data.tickets[channel].ai,true);assert.equal(store.data.tickets[channel].share,false);assert.equal(store.data.tickets[channel].initialText,'');
+    assert.ok(!bodies.some(b=>b?.type===9));assert.equal(apiCalls,0);
+    assert.equal(posts.filter(r=>r===`/channels/${channel}/messages`).length,1);
+    await tickets.runAnswer(channel);assert.equal(apiCalls,0);
+    history=[{id:'customer-message',content:'How do I get support?',author:{id:customer}}];
+    await tickets.runAnswer(channel);assert.equal(apiCalls,1);assert.equal(payload.messages.length,2);assert.equal(payload.messages[1].content,'How do I get support?');
+    await tickets.onInteraction({...click,id:'i3'});assert.equal(created,1);
+  } finally {globalThis.fetch=original;}
 });
+test('support panel discloses AI use and has no application form',async()=>{
+  const {supportPanel,textsOf}=await import('../src/ui.js');const panel=supportPanel();
+  assert.match(textsOf(panel.components).join(' '),/DeepSeek/);
+  assert.equal(panel.components[0].components.find(c=>c.type===1).components[0].custom_id,'support:open');
+});
+
 test('notes refresh per answer; provider error content is not returned; redirect following is disabled',async()=>{
   const original=globalThis.fetch;let body,redirect;
   globalThis.fetch=async(_,o)=>{body=JSON.parse(o.body);redirect=o.redirect;return new Response(JSON.stringify({choices:[{message:{content:'Helpful reply'}}]}),{status:200});};
