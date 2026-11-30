@@ -1,0 +1,72 @@
+Ticket: 72159022b524740c
+Owner: BussinesMan K (@sixtwix.)
+Closed by: BussinesMan K (@sixtwix.)
+Oldest messages first. Attachment links may expire.
+
+[2026-11-30T20:07:35.143000+00:00] @Lithium#3533
+## Support ticket
+Opened by <@805839629315604550> <t:1796069255:R>
+**Key or account problem**
+well i did redeem my key but the role didnt apper after redemtion
+Tell us more here whenever you are ready.
+
+[2026-11-30T20:08:01.655000+00:00] BussinesMan K (@sixtwix.)
+yo
+
+[2026-11-30T20:08:07.747000+00:00] @Lithium#3533
+Hey, thanks for reaching out. Sounds like the key redeemed but the Discord role didn't show up — can you tell me where you redeemed it, on the site or through the Discord bot?
+
+[2026-11-30T20:08:21.386000+00:00] BussinesMan K (@sixtwix.)
+site
+
+[2026-11-30T20:08:27.574000+00:00] @Lithium#3533
+Got it. Can you check whether the role is just missing from your roles list, or if the site showed any error when you redeemed? A screenshot of what you see now would help — just redact any private info first.
+
+[2026-11-30T20:09:43.524000+00:00] BussinesMan K (@sixtwix.)
+[attachment link; may expire] image.png: https://cdn.discordapp.com/attachments/1577053500326678689/1577054040087466217/image.png?ex=6b0f2987&is=6b0dd807&hm=4597e222f2d6011b2123d065bde6d5c1a26ae6dccf61de265ae8cb06aaed3106&
+
+[2026-11-30T20:09:49.423000+00:00] @Lithium#3533
+I can't view images here, sorry. Could you paste the exact text of any error or confirmation message you saw on the site?
+
+[2026-11-30T20:10:02.860000+00:00] BussinesMan K (@sixtwix.)
+but u asked for a screenshot
+
+[2026-11-30T20:10:09.112000+00:00] @Lithium#3533
+Yeah, my mistake — I can't actually open attachments. If you paste the text from that screenshot instead, that works.
+
+[2026-11-30T20:51:26.317000+00:00] BussinesMan K (@sixtwix.)
+so waht do i do
+
+[2026-11-30T20:51:32.405000+00:00] @Lithium#3533
+Just type out what the site showed after you redeemed, or the exact error if there was one. If it only said it succeeded, tell me that and I'll point you to the right next step.
+
+[2026-11-30T20:54:46.170000+00:00] BussinesMan K (@sixtwix.)
+i have probblem i dont have 1 milion usd in my bank
+
+[2026-11-30T20:54:50.329000+00:00] @Lithium#3533
+That's outside what I can help with here — I only handle Lithium installs, keys, plans and payments. If it's about a Lithium payment, press 'Talk to a human'.
+
+[2026-11-30T20:55:12.442000+00:00] BussinesMan K (@sixtwix.)
+well thing is i my plan is not showing up
+
+[2026-11-30T20:55:16.265000+00:00] @Lithium#3533
+Okay, that's something I can help with. When you log in to the site, what does it show for your plan — blank, or a different plan than you bought?
+
+[2026-11-30T20:56:44.936000+00:00] BussinesMan K (@sixtwix.)
+soo my plan is showing up in the website but i didnt get role
+
+[2026-11-30T20:56:48.762000+00:00] @Lithium#3533
+Got it — plan's active on the site, just the Discord role missing. Press 'Talk to a human' so staff can sort the role on their end.
+
+[2026-11-30T21:00:20.999000+00:00] BussinesMan K (@sixtwix.)
+soo my plan is showing up in the website but i didnt get role
+
+[2026-11-30T21:00:25.038000+00:00] @Lithium#3533
+Press 'Talk to a human' — staff need to assign that role manually.
+
+[2026-11-30T21:00:41.346000+00:00] BussinesMan K (@sixtwix.)
+thing is no staff is online
+
+[2026-11-30T21:00:45.177000+00:00] @Lithium#3533
+Leave the request with 'Talk to a human' anyway — it'll be queued for staff when they're back.
+
