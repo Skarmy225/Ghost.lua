@@ -2,11 +2,11 @@
 
 Current deployment uses temporary storage by the owner's choice. Updates preserve a captured encrypted baseline; later Discord changes can still be lost on redeploy. No paid disk is attached.
 
-Support-only replacement prepared for Northflank service `ghost-bot`, project `ghostbot`, team `skelet0narmys-team`, Default environment. Management owner: `863853067460018186`. Original uploaded ZIP is preserved. No production deployment was changed.
+Support-only replacement prepared for Northflank service `ghost-bot`, project `ghostbot`, team `skelet0narmys-team`, Default environment. Management owner: `863853067460018186`. Original uploaded ZIP is preserved. This repository supplies the existing live service.
 
 ## What it does
 
-One-click private AI tickets, no opening form or automatic opening answer, delayed answers to customer messages, human takeover, transcript-before-delete, and owner-only Discord management. It does not include Ghostbot's keys, payments, purchase roles or account panel, as requested.
+Private AI tickets with a simple issue form (three common types and Other), optional descriptions for listed types, short plain-text AI replies after customer messages, human takeover, GitHub transcripts before deletion, and persistent owner-controlled Discord management.
 
 ## First deployment
 
@@ -23,17 +23,18 @@ For a local test, run `node tools/bootstrap.mjs` to create a private `.env` with
 
 ## Discord commands
 
-- `/admin`: private owner-only button dashboard. No slash subcommands.
-- Tickets: staff role, ticket category, transcript channel with native Discord pickers.
-- AI > Keys: View/select, Add, Edit by saved name, Delete with confirmation. DeepSeek only; secret values are never shown. Blank replacement key keeps the existing key.
-- AI > Settings: daily calls across the bot (UTC), attempts per ticket, and delay in seconds after the latest message. Failed calls count; changing keys does not reset limits.
-- Support knowledge: product facts and support instructions used by the AI.
-- Appearance: optional website link and panel colour.
-- Maintenance: status, audit, encrypted backup, ticket recovery in the current channel.
-- `/panel`: posts the customer support panel, owner only.
-- Panels expire after 15 minutes; AI key forms expire after 5 minutes. Reopen `/admin` when needed.
+- `/admin`: opens or refreshes the same public control panel in the admin channel. Controls check the configured owner on every interaction; no temporary navigation sessions.
+- Home has two buttons: Bot and Functions.
+- Bot > Setup: admin channel and website configuration. Bot > Settings: panel colour. Maintenance holds backups, recent changes and ticket recovery.
+- Functions > Tickets > Setup: moderator role, ticket category and private transcript channel. Settings opens one form for maximum open tickets and per-person opening cooldown.
+- Functions > AI > Setup: named keys, select/add/edit/delete. Settings opens one form for daily calls, replies per ticket, reply delay and support instructions.
+- Key and setting forms are private, owner/channel-bound, expire in five minutes and cannot be replayed. Secret fields are never prefilled or echoed.
+- `/panel`: posts the customer ticket panel. Open ticket shows issue type and an optional description (required for Other). AI waits for the next customer message.
+- Transcript text is committed to the private `lithium-transcripts` branch of `Skarmy225/Ghost.lua`, using a dedicated repository deploy key mounted at `/run/lithium/github-archive-key`. SSH host keys are verified. No personal GitHub token is stored in the bot.
+- The log channel receives only ticket reference, owner username, closer username and the exact archive link. GitHub repository access is required to download it. Archive or log failures retain the ticket. Attachment links may expire; attachment binaries are not copied to GitHub.
+- Admin navigation edits its existing message. Forms stay private, and recovery backups are sent privately rather than exposing encrypted credential state on the shared panel.
 
-DeepSeek is fixed for this deployment with a preset model and bounded usage defaults. A key name labels a saved credential; it is not an AI model name. Opening the clearly labelled AI ticket opts into DeepSeek assistance. The AI waits for the customer's first message. API keys travel through Discord's form submission and are stored encrypted; they are not prefilled, echoed, or placed in audit records. Users should not send secrets in ordinary messages.
+DeepSeek is fixed for this deployment with a preset model and bounded usage defaults. A key name labels a saved credential; it is not an AI model name. The opening panel discloses DeepSeek assistance before the customer opens a ticket. The AI waits for the customer's first message. API keys travel through Discord's form submission and are stored encrypted; they are not prefilled, echoed, or placed in audit records. Users should not send secrets in ordinary messages.
 
 Support notes provide verified product instructions and known fixes to the AI on each answer. They do not execute commands. Supabase is an optional, currently disabled account lookup, not a requirement for ticket support. New tickets never share account data. The dashboard link is only a website shortcut, not an AI API URL.
 
@@ -57,7 +58,7 @@ Before enabling, a database administrator must provision and verify SELECT-only 
 - Attachment links in transcripts can expire. This is a text transcript, not a permanent backup of attached binaries. Export required attachments separately before closure.
 - AI gets the saved opening description plus a recent context window (up to 20 messages and about 18,000 text characters), rather than an unbounded history. Full channel history remains in Discord until closure and in the transcript afterwards. No automatic long-term AI summarization is included.
 - Up to three recent attachments per answer: text/log/JSON/CSV files <=64 KB, cropped to 6,000 characters; PNG/JPEG/WebP <=2 MB with signature checks when `aiVision=true`. Vision requires a provider/model supporting OpenAI-format image input. Unsupported or expired files are marked unreadable, never silently described as understood. Attachments are sent directly in the ticket channel.
-- AI requires a saved active key. The opening panel discloses AI use before the customer clicks Open AI ticket. Account sharing stays off. Submitted material is sent to the selected provider according to that provider's retention policy. Redaction catches common credential patterns, not every possible secret, personal detail or text embedded in an image.
+- AI requires a saved active key. The opening panel discloses AI use before the customer clicks Open ticket. Account sharing stays off. Submitted material is sent to the selected provider according to that provider's retention policy. Redaction catches common credential patterns, not every possible secret, personal detail or text embedded in an image.
 - Default limits: 20 attempted provider calls per ticket, 100/day (UTC), two concurrent AI operations, 700 output tokens/call, one ticket/user, one creation per user/minute, and 100 open tickets. Failed attempts count. Configure the provider's own spending cap as well; request counts are not dollar limits.
 - AI has no tools, write-capable account functions, shell access or management credentials in its prompt. Prompt instructions reduce abuse but cannot guarantee correct or injection-proof answers. Refunds, payments, security warnings and uncertain claims belong with staff.
 - Knowledge files reload per answer. Owner `supportNotes` changes take effect without redeploy. Product claims from the original draft were replaced with conservative notes pending your approval.

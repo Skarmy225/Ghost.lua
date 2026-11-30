@@ -1,0 +1,38 @@
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+import {mkdtemp,writeFile,readFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+export const archiveRepo='Skarmy225/Ghost.lua',archiveBranch='lithium-transcripts';
+const exec=promisify(execFile);
+let queue=Promise.resolve();
+export function publishTranscript(ticketId,content){
+  if(!/^[a-f0-9]{16}$/.test(ticketId))return Promise.reject(new Error('Invalid ticket reference'));
+  const task=queue.then(()=>publish(ticketId,content));queue=task.catch(()=>{});return task;
+}
+async function publish(ticketId,content){
+  const folder=await mkdtemp(join(tmpdir(),'lithium-archive-'));
+  try{
+    // Fail closed if this private repository is ever made public.
+    const check=await fetch(`https://api.github.com/repos/${archiveRepo}`,{headers:{'User-Agent':'Lithium-Archive'},signal:AbortSignal.timeout(15000),redirect:'error'});
+    if(check.status!==404)throw new Error('Private archive repository could not be verified');
+    const key=await readFile('/run/lithium/github-archive-key','utf8');
+    await writeFile(join(folder,'key'),key,{mode:0o600});
+    await writeFile(join(folder,'hosts'),await readFile(new URL('./github-known-hosts',import.meta.url)),{mode:0o600});
+    const env={...process.env,GIT_TERMINAL_PROMPT:'0',GIT_SSH_COMMAND:`ssh -i '${join(folder,'key')}' -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile='${join(folder,'hosts')}'`};
+    const git=(...args)=>exec('git',['-c','core.hooksPath=/dev/null',...args],{cwd:folder,env,timeout:60000,maxBuffer:16384});
+    await git('init','--quiet');await git('remote','add','origin',`git@github.com:${archiveRepo}.git`);
+    for(let attempt=0;attempt<3;attempt++){
+      await git('fetch','--quiet','--depth=1','origin',archiveBranch);
+      await git('checkout','--quiet','-B',archiveBranch,'FETCH_HEAD');
+      await writeFile(join(folder,`ticket-${ticketId}.txt`),content,{mode:0o600});
+      await git('add','--',`ticket-${ticketId}.txt`);
+      const diff=await git('diff','--cached','--name-only');
+      if(!diff.stdout.trim())return `https://github.com/${archiveRepo}/blob/${archiveBranch}/ticket-${ticketId}.txt`;
+      await git('-c','user.name=Lithium','-c','user.email=lithium@users.noreply.github.com','commit','--quiet','-m',`Archive ticket ${ticketId}`);
+      try{await git('push','--quiet','origin',`HEAD:refs/heads/${archiveBranch}`);return `https://github.com/${archiveRepo}/blob/${archiveBranch}/ticket-${ticketId}.txt`;}
+      catch{if(attempt===2)throw new Error('Archive push failed');}
+    }
+  }catch{throw new Error('GitHub archive failed; ticket retained');}
+  finally{await rm(folder,{recursive:true,force:true});}
+}

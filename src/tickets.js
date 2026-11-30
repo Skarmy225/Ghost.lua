@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { Routes } from '@discordjs/core';
 import { config } from './config.js';
 import { askAI } from './ai.js';
@@ -6,7 +7,7 @@ import { store, isOwner, reserveAiCall } from './settings.js';
 import { safeLog, signTicket, matches, redact } from './security.js';
 import { describeAttachments } from './attachments.js';
 import { archiveTranscript } from './transcripts.js';
-import { FLAGS, STYLE, GREY, BLURPLE, text, sep, row, card, v2, v2Private, notice, ts, textsOf, ticketButtons, supportPanel } from './ui.js';
+import { FLAGS, STYLE, GREY, BLURPLE, text, sep, row, card, v2, v2Private, notice, ts, textsOf, ticketButtons, ticketModal, field, PROBLEMS, supportPanel } from './ui.js';
 
 let rest, botId = '', stopping = false;
 const aiOperations = new Set();
@@ -48,6 +49,7 @@ async function setAi(id, t, on) {
   if (!on) { clearTimeout(pending.get(id)); pending.delete(id); }
   await store.save();
 }
+const discordName = u => u?.username ? `${u.global_name ? u.global_name+' (@' : '@'}${u.username}${u.discriminator&&u.discriminator!=='0'?'#'+u.discriminator:''}${u.global_name?')':''}` : 'Unknown user';
 const openTicketOf = owner => Object.keys(store.data.tickets).find(id => store.data.tickets[id].owner === owner);
 function isStaff(member) {
   if (isOwner(member?.user?.id)) return true;
@@ -72,7 +74,12 @@ export async function onInteraction(i) {
     await rest.post(Routes.channelMessages(i.channel?.id ?? i.channel_id), {body: {...supportPanel(), allowed_mentions: {parse: []}}});
     return finish(i, notice('Panel posted', 'Customers can open tickets here.'));
   }
-  if (i.type === 3 && i.data?.custom_id === 'support:open' || i.type === 5 && i.data?.custom_id === 'support:form') {
+  if(i.type===3&&i.data?.custom_id==='support:open') {
+    const existing=openTicketOf(user.id);
+    if(existing){try{await rest.get(Routes.channel(existing));return reply(i,notice('Existing ticket',`Continue in <#${existing}>.`));}catch(e){if(e.status!==404)throw e;forgetChannel(existing);await store.save();}}
+    return rest.post(Routes.interactionCallback(i.id,i.token),{body:{type:9,data:ticketModal()}});
+  }
+  if(i.type===5&&i.data?.custom_id==='support:form') {
     await defer(i);
     if (opening.has(user.id)) return finish(i, notice('Please wait', 'Your ticket is being opened.'));
     opening.add(user.id);
@@ -92,7 +99,7 @@ export async function onInteraction(i) {
     if (closing.has(id)) return finish(i, notice('Already closing', 'Please wait.'));
     closing.add(id);
     await finish(i, notice('Archiving', 'The channel stays open if saving the transcript fails.'));
-    try { await closeTicket(id, t, user.id); }
+    try { await closeTicket(id, t, user.id, discordName(user)); }
     catch (e) { safeLog('[close]', e); await post(id, [text('Ticket kept open: archiving or deletion failed. Staff should check the private log channel and retry.')], GREY); }
     finally { closing.delete(id); }
   }
@@ -106,24 +113,27 @@ async function openTicket(i, user) {
     try { await rest.get(Routes.channel(existing)); return notice('Existing ticket', `Continue in <#${existing}>.`); }
     catch(e) { if (e.status === 404) { forgetChannel(existing); await store.save(); } else throw e; }
   }
+  const kind=field(i.data,'kind')?.values?.[0]??field(i.data,'kind')?.value;
+  const details=String(field(i.data,'details')?.value||'').trim();
+  if(!Object.hasOwn(PROBLEMS,kind)||details.length>1500||(kind==='other'&&!details))return notice('Tell us the issue','Choose an issue type. If you choose Other, add a short description.');
   if (!config.staffRole || !config.ticketCategory || !config.logChannel) return notice('Support not configured', 'The owner must set the staff role, category and private log channel.');
   const roles = await rest.get(Routes.guildRoles(config.guildId));
   if (config.staffRole === config.guildId || !roles.some(r => r.id === config.staffRole)) return notice('Support unavailable', 'The staff role needs checking.');
   const category = await rest.get(Routes.channel(config.ticketCategory));
   if (category.guild_id !== config.guildId || category.type !== 4) return notice('Support unavailable', 'The ticket category needs checking.');
-  if (Object.keys(store.data.tickets).length >= 100) return notice('Support busy', 'Please contact staff; there are too many open tickets.');
-  if ((store.data.ticketCooldowns?.[user.id] || 0) > Date.now() - 60000) return notice('Please wait', 'You can create at most one ticket per minute.');
+  if (Object.keys(store.data.tickets).length >= config.ticketMaxOpen) return notice('Support busy', 'Please contact staff; there are too many open tickets.');
+  if ((store.data.ticketCooldowns?.[user.id] || 0) > Date.now() - config.ticketCooldownSeconds*1000) return notice('Please wait', `Please wait ${config.ticketCooldownSeconds} seconds between new tickets.`);
   const now = Date.now();
-  store.data.ticketCooldowns = Object.fromEntries(Object.entries(store.data.ticketCooldowns || {}).filter(([,at]) => at > now - 60000));
+  store.data.ticketCooldowns = Object.fromEntries(Object.entries(store.data.ticketCooldowns || {}).filter(([,at]) => at > now - config.ticketCooldownSeconds*1000));
   store.data.ticketCooldowns[user.id] = now; await store.save();
   const slug = (user.username || 'user').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0,20);
   const overwrites = [{id: config.guildId, type: 0, deny: String(VIEW)}, {id: user.id, type: 1, allow: ALLOW}, {id: botId, type: 1, allow: String(BigInt(ALLOW) | MANAGE)}, {id: config.staffRole, type: 0, allow: ALLOW}];
   let channel = await rest.post(Routes.guildChannels(config.guildId), {body: {name: `ticket-${slug}`, type: 0, topic: 'Lithium setup in progress', parent_id: config.ticketCategory, permission_overwrites: overwrites}});
-  const t = {owner: user.id, ai: config.aiEnabled && !!config.aiKey, consent: true, share: false, aiCalls: 0, generation: 0, created: now, initialText: '', headerId: null};
+  const t = {ticketId:randomBytes(8).toString('hex'),ownerName:discordName(user),owner: user.id, ai: config.aiEnabled && !!config.aiKey, consent: true, share: false, aiCalls: 0, generation: 0, created: now, initialText:`Issue: ${PROBLEMS[kind].label}${details?'\n'+redact(details):''}`, headerId: null};
   store.data.tickets[channel.id] = t; await store.save();
   channel = await rest.patch(Routes.channel(channel.id), {body: {topic: topicText(channel.id, t)}}); rememberChannel(channel);
   const header = [text(`## Support ticket\nOpened by <@${user.id}> ${ts(new Date())}`), sep(),
-    text(t.ai ? 'Describe your issue here. Lithium AI will reply after your message. Ticket text and supported attachments are sent to DeepSeek. You can request a human below.' : 'AI is not configured right now. You can request a human below.'), ticketButtons(t.ai)];
+    text(`**${PROBLEMS[kind].label}**${details?'\n'+redact(details):''}`), text(t.ai ? 'Tell us more here whenever you are ready.' : 'AI is unavailable right now. You can ask for a person below.'), ticketButtons(t.ai)];
   const message = await rest.post(Routes.channelMessages(channel.id), {body: {flags: FLAGS.V2, components: [card(header)], allowed_mentions: {parse: []}}});
   t.headerId = message.id; await store.save();
   // Wait for the customer's message; never generate an answer just for opening a ticket.
@@ -161,7 +171,7 @@ export async function runAnswer(id) {
     const current = await ticketOf(id);
     if (stopping || !current?.ai || current.closing || !config.aiEnabled || (current.generation || 0) !== generation || (config.revision || 0) !== revision) return;
     if (!answer) { await setAi(id, t, false); await post(id, [text(`AI unavailable. <@&${config.staffRole}> please take over.`), ticketButtons(false)], BLURPLE, {roles:[config.staffRole]}); return; }
-    await post(id, [text(`**Lithium AI**\n${redact(answer).slice(0,3600)}`), text('AI answer. Reply here or request a human.'), ticketButtons(true)]);
+    await rest.post(Routes.channelMessages(id),{body:{content:redact(answer).slice(0,1900),allowed_mentions:{parse:[]}}});
   } finally { clearInterval(typing); busy.delete(id); }
 }
 async function conversation(id, t) {
@@ -177,6 +187,7 @@ async function conversation(id, t) {
       recent.push({role:'user', content:desc.images.length ? [{type:'text',text:content || 'Customer screenshot'},...desc.images] : content || '[attachment]'});
     } else if (m.author?.id === botId) {
       const first = textsOf(m.components)[0];
+      if(m.content){const content=redact(m.content).slice(0,Math.min(budget,1900));budget-=content.length;recent.push({role:'assistant',content});}
       if (first?.startsWith('**Lithium AI**')) {const content=redact(first.slice('**Lithium AI**'.length)).slice(0,Math.min(budget,3600));budget-=content.length;recent.push({role:'assistant',content});}
     }
   }
@@ -188,7 +199,8 @@ async function conversation(id, t) {
   }
   return [...(t.initialText ? [initial] : []),...recent.reverse()];
 }
-async function closeTicket(id,t,actor) {
+async function closeTicket(id,t,actor,actorName) {
+  t.ticketId ||= randomBytes(8).toString('hex');
   t.closing=true; await setAi(id,t,false);
   const source = await rest.get(Routes.channel(id));
   const original = t.originalOverwrites || source.permission_overwrites;
@@ -198,7 +210,7 @@ async function closeTicket(id,t,actor) {
     const frozen = original.map(p => p.id === botId ? p : {...p, allow:String(BigInt(p.allow) & ~SEND), deny:String(BigInt(p.deny) | SEND)});
     await rest.patch(Routes.channel(id), {body:{permission_overwrites:frozen}});
     const latest = await rest.get(Routes.channelMessages(id),{query:new URLSearchParams({limit:'1'})});
-    await archiveTranscript(rest,id,t.owner,actor);
+    await archiveTranscript(rest,id,t.owner,actor,{ticketId:t.ticketId,ownerName:t.ownerName,actorName});
     const after = await rest.get(Routes.channelMessages(id),{query:new URLSearchParams({limit:'1'})});
     if (!latest.length || latest[0].id !== after[0]?.id) throw new Error('Ticket changed during archiving; retry');
     await rest.delete(Routes.channel(id),{reason:'Ticket archived and closed'}); forgetChannel(id); await store.save();

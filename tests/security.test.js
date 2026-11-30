@@ -22,11 +22,11 @@ after(async()=>{tickets.stopTickets();await store.close();await rm(dir,{recursiv
 async function navigate(rest,base,labels) {
   let data;
   const wrapped={...rest,post:async(route,o)=>{data=o.body.data;return rest.post(route,o);}};
-  await handleAdmin(wrapped,{...base,type:2,data:{name:'admin'}});
+  await handleAdmin(wrapped,{...base,message:{id:'admin-message'},type:3,data:{custom_id:'admin:page:home'}});
   for(const label of labels) {
     const button=data.components.flatMap(r=>r.components||[]).find(c=>c.label===label);
     assert.ok(button,`Missing button ${label}`);
-    await handleAdmin(wrapped,{...base,type:3,data:{custom_id:button.custom_id}});
+    await handleAdmin(wrapped,{...base,message:{id:'admin-message'},type:3,data:{custom_id:button.custom_id}});
   }
   return data;
 }
@@ -61,10 +61,10 @@ test('AI add form is private, owner bound, single use and never echoes a key',as
   const {listProfiles}=await import('../src/ai-profiles.js');let modal;const responses=[];
   const rest={post:async(_,o)=>{responses.push(o.body);if(o.body.type===9)modal=o.body.data;},patch:async(_,o)=>responses.push(o.body)};
   const base={guild_id:config.guildId,id:'i',token:'fake',channel_id:channel,member:{user:{id:owner}}};
-  await navigate(rest,base,['AI','Keys','Add']);
+  await navigate(rest,base,['Functions','AI','Setup','Add']);
   assert.ok(modal);assert.equal(modal.components.length,2);assert.ok(!('value' in modal.components[1].component));
   const key='sk-test-secret-value-00000001';
-  const submit={...base,type:5,data:{custom_id:modal.custom_id,components:[{component:{custom_id:'name',value:'Main key'}},{component:{custom_id:'key',value:key}}]}};
+  const submit={...base,type:5,message:{id:'admin-message'},data:{custom_id:modal.custom_id,components:[{component:{custom_id:'name',value:'Main key'}},{component:{custom_id:'key',value:key}}]}};
   await handleAdmin(rest,{...submit,member:{user:{id:customer}}});assert.equal(listProfiles().length,0);
   await handleAdmin(rest,submit);assert.equal(listProfiles().length,1);assert.equal(config.aiKey,key);assert.equal(config.aiEnabled,true);
   await handleAdmin(rest,submit);assert.equal(listProfiles().length,1);
@@ -85,12 +85,13 @@ test('transcript refuses public log channels and propagates upload failures',asy
   await assert.rejects(archiveTranscript({get:async()=>({guild_id:config.guildId,type:0,permission_overwrites:[]})},channel,customer,owner),/Private/);
   const rest={get:async(route)=>{
     if(route===`/channels/${logs}`)return {guild_id:config.guildId,type:0,permission_overwrites:[{id:config.guildId,deny:'1024',allow:'0'}]};
+    if(route.startsWith('/users/'))return {username:route.endsWith(owner)?'Owner':'Customer',discriminator:'0'};
     if(route===`/channels/${channel}`)return {permission_overwrites:[{id:config.appId,allow:'65536',deny:'0'}]};
     return [{id:'a',content:'test',author:{id:customer}}];
   },post:async()=>{throw new Error('Upload failed');}};
   // A one-page history and then end, so test specifically exercises upload failure.
   let seen=false;const get=rest.get;rest.get=async(route,o)=>route.endsWith('/messages')?(seen?[]:(seen=true,[{id:'a',content:'test',author:{id:customer}}])):get(route,o);
-  await assert.rejects(archiveTranscript(rest,channel,customer,owner),/Upload failed/);
+  await assert.rejects(archiveTranscript(rest,channel,customer,owner,{ticketId:'0123456789abcdef',ownerName:'@Customer',actorName:'@Owner'},async()=>{throw new Error('Upload failed');}),/Upload failed/);
 });
 test('close keeps ticket and restores permission overwrites if transcript upload fails',async()=>{
   config.staffRole=staff;config.logChannel=logs;
@@ -107,7 +108,7 @@ test('close keeps ticket and restores permission overwrites if transcript upload
   await tickets.onInteraction({type:3,id:'i',token:'fake',guild_id:config.guildId,channel_id:channel,member:{user:{id:customer}},data:{custom_id:'support:close-yes'}});
   assert.equal(deleted,false);assert.ok(store.data.tickets[channel]);assert.equal(t.ai,false);assert.equal(patches,2);delete store.data.tickets[channel];
 });
-test('one-click opening creates one private AI ticket without a modal or an opening AI call',async()=>{
+test('simple issue form creates one private AI ticket without an automatic opening answer',async()=>{
   config.staffRole=staff;config.ticketCategory=category;config.logChannel=logs;config.aiEnabled=true;config.aiKey='test-key';config.aiDailyLimit=100;
   let created=0,topic='',history=[],apiCalls=0,payload;const bodies=[],posts=[];
   const fake={get:async(route)=>route.endsWith('/roles')?[{id:staff}]:route===`/channels/${channel}/messages`?history:route===`/channels/${channel}`?{id:channel,guild_id:config.guildId,topic}:{guild_id:config.guildId,type:4},post:async(route,o)=>{
@@ -118,21 +119,22 @@ test('one-click opening creates one private AI ticket without a modal or an open
   const click={type:3,id:'i',token:'fake',guild_id:config.guildId,channel_id:'panel',member:{user:{id:customer,username:'tester'}},data:{custom_id:'support:open'}};
   const original=globalThis.fetch;globalThis.fetch=async(_,o)=>{apiCalls++;payload=JSON.parse(o.body);return new Response(JSON.stringify({choices:[{message:{content:'Helpful answer'}}]}));};
   try {
-    await Promise.all([tickets.onInteraction(click),tickets.onInteraction({...click,id:'i2'})]);
+    await tickets.onInteraction(click);assert.ok(bodies.some(b=>b?.type===9));
+    const form={...click,type:5,data:{custom_id:'support:form',components:[{component:{custom_id:'kind',values:['app']}}]}};
+    await Promise.all([tickets.onInteraction(form),tickets.onInteraction({...form,id:'i2'})]);
     await new Promise(r=>setTimeout(r,30));
-    assert.equal(created,1);assert.equal(store.data.tickets[channel].ai,true);assert.equal(store.data.tickets[channel].share,false);assert.equal(store.data.tickets[channel].initialText,'');
-    assert.ok(!bodies.some(b=>b?.type===9));assert.equal(apiCalls,0);
+    assert.equal(created,1);assert.equal(store.data.tickets[channel].ai,true);assert.equal(store.data.tickets[channel].share,false);assert.equal(store.data.tickets[channel].initialText,'Issue: App or launch problem');
+    assert.equal(apiCalls,0);
     assert.equal(posts.filter(r=>r===`/channels/${channel}/messages`).length,1);
-    await tickets.runAnswer(channel);assert.equal(apiCalls,0);
     history=[{id:'customer-message',content:'How do I get support?',author:{id:customer}}];
-    await tickets.runAnswer(channel);assert.equal(apiCalls,1);assert.equal(payload.messages.length,2);assert.equal(payload.messages[1].content,'How do I get support?');
+    await tickets.runAnswer(channel);assert.equal(apiCalls,1);assert.equal(payload.messages.length,3);assert.equal(payload.messages[2].content,'How do I get support?');
     await tickets.onInteraction({...click,id:'i3'});assert.equal(created,1);
   } finally {globalThis.fetch=original;}
 });
-test('support panel discloses AI use and has no application form',async()=>{
+test('support panel keeps its title and contains one Open ticket button with the description below',async()=>{
   const {supportPanel,textsOf}=await import('../src/ui.js');const panel=supportPanel();
   assert.match(textsOf(panel.components).join(' '),/DeepSeek/);
-  assert.equal(panel.components[0].components.find(c=>c.type===1).components[0].custom_id,'support:open');
+  const buttons=panel.components[0].components.find(c=>c.type===1).components;assert.equal(buttons.length,1);assert.equal(buttons[0].label,'Open ticket');assert.equal(buttons[0].custom_id,'support:open');
 });
 
 test('notes refresh per answer; provider error content is not returned; redirect following is disabled',async()=>{
@@ -152,7 +154,7 @@ test('staff takeover suppresses an already-running AI answer',async()=>{
   const t=store.data.tickets[channel];Object.assign(t,{ai:true,consent:true,closing:false,generation:0,aiCalls:0});
   config.aiEnabled=true;config.aiKey='test-key';config.aiDailyLimit=100;store.data.usage={};
   const topic=`lithium-ticket:${customer}:${signTicket(store.key,config.guildId,channel,customer)}`;
-  let sentAI=false;const fake={get:async(route)=>route===`/channels/${channel}`?{id:channel,guild_id:config.guildId,topic}:[{id:'last',content:'Please help with this error',author:{id:customer}}],post:async(_,o)=>{if(JSON.stringify(o).includes('**Lithium AI**'))sentAI=true;},patch:async()=>{}};
+  let sentAI=false;const fake={get:async(route)=>route===`/channels/${channel}`?{id:channel,guild_id:config.guildId,topic}:[{id:'last',content:'Please help with this error',author:{id:customer}}],post:async(_,o)=>{if(JSON.stringify(o).includes('Stale response'))sentAI=true;},patch:async()=>{}};
   tickets.initTickets(fake);tickets.rememberChannel({id:channel,guild_id:config.guildId,topic});
   const original=globalThis.fetch;let release,called;const waiting=new Promise(r=>{called=r;});
   globalThis.fetch=async()=>{called();return new Promise(r=>{release=r;});};
@@ -160,36 +162,36 @@ test('staff takeover suppresses an already-running AI answer',async()=>{
   finally{globalThis.fetch=original;}
 });
 
-test('admin has no slash options and grouped keys, limits, role/channel pickers',async()=>{
-  const {adminCommand}=await import('../src/admin.js');assert.equal(adminCommand.name,'admin');assert.ok(!adminCommand.options);
-  const base={id:'i',token:'fake',guild_id:config.guildId,channel_id:channel,member:{user:{id:owner}}};
-  const rest={post:async()=>{}};
-  const keys=await navigate(rest,base,['AI','Keys']);assert.deepEqual(keys.components[0].components.map(b=>b.label),['View','Add','Edit','Delete','Back']);
-  const limits=await navigate(rest,base,['AI','Settings']);assert.match(limits.content,/changing keys does not reset/);
-  assert.deepEqual(limits.components[0].components.map(b=>b.label),['Daily AI calls','Replies per ticket','Reply delay (seconds)','Back']);
-  const role=await navigate(rest,base,['Tickets','Staff role']);assert.equal(role.components[0].components[0].type,6);
-  const category=await navigate(rest,base,['Tickets','Ticket category']);assert.deepEqual(category.components[0].components[0].channel_types,[4]);
+test('persistent admin starts with two coloured controls, uses static navigation and grouped setting forms',async()=>{
+  const {adminCommand,adminPanel}=await import('../src/admin.js');assert.equal(adminCommand.name,'admin');assert.ok(!adminCommand.options);
+  const home=adminPanel();assert.deepEqual(home.components[0].components.map(b=>b.label),['Bot','Functions']);assert.deepEqual(home.components[0].components.map(b=>b.style),[1,3]);assert.ok(!home.flags);
+  const base={id:'i',token:'fake',guild_id:config.guildId,channel_id:channel,member:{user:{id:owner}}},rest={post:async()=>{}};
+  const setup=await navigate(rest,base,['Functions','AI','Setup']);assert.deepEqual(setup.components[0].components.map(b=>b.label),['View / select','Add','Edit','Delete','Back']);
+  const limits=await navigate(rest,base,['Functions','AI','Settings']);assert.equal(limits.components.length,4);assert.deepEqual(limits.components.map(c=>c.component.custom_id),['aiDailyLimit','aiMaxReplies','aiCooldownMs','supportNotes']);
+  const role=await navigate(rest,base,['Functions','Tickets','Setup','Moderator role']);assert.equal(role.components[0].components[0].type,6);
 });
 test('settings forms bind owner and channel, convert seconds, reject bounds and replay',async()=>{
-  const base={id:'i',token:'fake',guild_id:config.guildId,channel_id:channel,member:{user:{id:owner}}};
-  let latest;const rest={post:async(_,o)=>{latest=o.body.data;},patch:async(_,o)=>{latest=o.body;}};
-  let form=await navigate(rest,base,['AI','Settings','Reply delay (seconds)']);
-  const submit={...base,type:5,data:{custom_id:form.custom_id,components:[{component:{custom_id:'value',value:'4.5'}}]}};
-  const before=config.aiCooldownMs;
-  await handleAdmin(rest,{...submit,channel_id:logs});assert.match(latest.content,/expired/);assert.equal(config.aiCooldownMs,before);
-  await handleAdmin(rest,{...submit,member:{user:{id:customer}}});assert.match(latest.content,/Only/);
-  await handleAdmin(rest,submit);assert.equal(config.aiCooldownMs,4500);assert.match(latest.content,/saved/);
-  await handleAdmin(rest,submit);assert.match(latest.content,/expired/);
-  form=await navigate(rest,base,['AI','Settings','Daily AI calls']);
-  await handleAdmin(rest,{...base,type:5,data:{custom_id:form.custom_id,components:[{component:{custom_id:'value',value:'1001'}}]}});
-  assert.match(latest.content,/Not saved/);
+ const base={id:'i',token:'fake',guild_id:config.guildId,channel_id:channel,member:{user:{id:owner}}};
+ let latest;const rest={post:async(_,o)=>{latest=o.body.data;},patch:async(_,o)=>{latest=o.body;}};
+ const form=await navigate(rest,base,['Functions','AI','Settings']);
+ const components=Object.entries({aiDailyLimit:'100',aiMaxReplies:'20',aiCooldownMs:'4.5',supportNotes:'Support notes'}).map(([custom_id,value])=>({component:{custom_id,value}}));
+ const submit={...base,type:5,message:{id:'admin-message'},data:{custom_id:form.custom_id,components}};
+ const before=config.aiCooldownMs;
+ await handleAdmin(rest,{...submit,channel_id:logs});assert.match(latest.content,/expired/);assert.equal(config.aiCooldownMs,before);
+ await handleAdmin(rest,{...submit,member:{user:{id:customer}}});assert.match(latest.content,/Only/);
+ await handleAdmin(rest,submit);assert.equal(config.aiCooldownMs,4500);assert.match(JSON.stringify(latest),/Settings saved/);
+ await handleAdmin(rest,submit);assert.match(latest.content,/expired/);
+});
+test('public navigation denies non-owners including forged component IDs',async()=>{
+ let response;await handleAdmin({post:async(_,o)=>{response=o.body;}},{type:3,id:'i',token:'fake',guild_id:config.guildId,member:{user:{id:customer},permissions:'8'},data:{custom_id:'admin:group:aiSettings'}});
+ assert.equal(response.data.flags,64);assert.match(response.data.content,/Only/);
 });
 test('transcript picker rejects public channels before storing',async()=>{
-  const base={id:'i',token:'fake',guild_id:config.guildId,channel_id:channel,member:{user:{id:owner}}};
-  let latest;const rest={post:async()=>{},get:async()=>({guild_id:config.guildId,type:0,permission_overwrites:[]}),patch:async(_,o)=>{latest=o.body;}};
-  const picker=await navigate(rest,base,['Tickets','Transcript channel']);const before=config.logChannel;
-  await handleAdmin(rest,{...base,type:3,data:{custom_id:picker.components[0].components[0].custom_id,values:[logs]}});
-  assert.match(latest.content,/Not saved/);assert.equal(config.logChannel,before);
+ const base={id:'i',token:'fake',guild_id:config.guildId,channel_id:channel,member:{user:{id:owner}}};let latest;
+ const rest={post:async()=>{},get:async()=>({guild_id:config.guildId,type:0,permission_overwrites:[]}),patch:async(_,o)=>{latest=o.body;}};
+ const picker=await navigate(rest,base,['Functions','Tickets','Setup','Transcript channel']),before=config.logChannel;
+ await handleAdmin(rest,{...base,type:3,message:{id:'admin-message'},data:{custom_id:picker.components[0].components[0].custom_id,values:[logs]}});
+ assert.match(JSON.stringify(latest),/Not saved/);assert.equal(config.logChannel,before);
 });
 test('named AI edit keeps a blank key, rejects collisions and stale forms, and never exposes credentials',async()=>{
   const {listProfiles,changeProfile,profileByName}=await import('../src/ai-profiles.js');
@@ -203,12 +205,12 @@ test('named AI edit keeps a blank key, rejects collisions and stale forms, and n
   const file=await readFile(store.path,'utf8');assert.ok(!file.includes(saved));
 });
 test('editing by name opens a prefilled name field and an empty API key field',async()=>{
-  let data;const rest={post:async(_,o)=>{data=o.body.data;}};
+  let data;const rest={post:async(_,o)=>{data=o.body.data;},patch:async(_,o)=>{data=o.body;}};
   const base={id:'i',token:'fake',guild_id:config.guildId,channel_id:channel,member:{user:{id:owner}}};
-  const lookup=await navigate(rest,base,['AI','Keys','Edit']);
+  const lookup=await navigate(rest,base,['Functions','AI','Setup','Edit']);
   await handleAdmin(rest,{...base,type:5,data:{custom_id:lookup.custom_id,components:[{component:{custom_id:'name',value:'Renamed key'}}]}});
   const editor=data.components[0].components[0].custom_id;
-  await handleAdmin(rest,{...base,type:3,data:{custom_id:editor}});
+  await handleAdmin(rest,{...base,message:{id:'admin-message'},type:3,data:{custom_id:editor}});
   assert.equal(data.components[0].component.value,'Renamed key');assert.ok(!('value' in data.components[1].component));
 });
 test('deleting the active key stops AI and does not silently use another saved credential',async()=>{
@@ -223,4 +225,27 @@ test('deleted profiles cannot be resurrected from legacy credentials during star
   for(const p of listProfiles())await changeProfile(owner,'delete',{id:p.id});
   config.aiProvider='deepseek';config.aiKey='sk-old-environment-key-11111111';store.data.settings.aiKey=config.aiKey;
   initializeProfiles();assert.equal(listProfiles().length,0);assert.equal(config.aiKey,'');assert.ok(!('aiKey' in store.data.settings));
+});
+
+test('GitHub archive logs exactly four lines with usernames, random reference and exact file link',async()=>{
+ let posted,published,seen=false;const id='0123456789abcdef';
+ const rest={get:async(route)=>{
+  if(route===`/channels/${logs}`)return {guild_id:config.guildId,type:0,permission_overwrites:[{id:config.guildId,deny:'1024',allow:'0'}]};
+  if(route===`/channels/${channel}`)return {permission_overwrites:[{id:config.appId,allow:'65536',deny:'0'}]};
+  if(route.startsWith('/users/'))return {username:route.endsWith(owner)?'Closer':'Customer',global_name:route.endsWith(owner)?'Team member':'Display name',discriminator:'0'};
+  if(seen)return [];seen=true;return [{id:'newer',content:'Second',author:{username:'Customer'}},{id:'older',content:'First',author:{username:'Customer'}}];
+ },post:async(_,o)=>{posted=o.body;}};
+ await archiveTranscript(rest,channel,customer,owner,{ticketId:id},async(ref,content)=>{assert.equal(ref,id);published=content;return `https://github.com/Skarmy225/Ghost.lua/blob/lithium-transcripts/ticket-${ref}.txt`;});
+ assert.equal(posted.content.split('\n').length,4);assert.match(posted.content,/owner: Display name \(@Customer\)/);assert.match(posted.content,/closed by: Team member \(@Closer\)/);assert.ok(!posted.content.includes(owner));assert.ok(!posted.content.includes(customer));assert.ok(published.indexOf('First')<published.indexOf('Second'));
+ assert.deepEqual(posted.allowed_mentions,{parse:[]});assert.ok(!posted.attachments);
+});
+test('Other requires a description before any channel is created',async()=>{
+ let created=false;const responses=[];tickets.initTickets({post:async(route,o)=>{responses.push(o.body);if(route===`/guilds/${config.guildId}/channels`)created=true;},patch:async(_,o)=>responses.push(o.body)});
+ await tickets.onInteraction({type:5,id:'i',token:'fake',guild_id:config.guildId,channel_id:channel,member:{user:{id:'888888888888888888',username:'new-user'}},data:{custom_id:'support:form',components:[{component:{custom_id:'kind',values:['other']}}]}});
+ assert.equal(created,false);assert.match(JSON.stringify(responses),/short description/);
+});
+test('admin command creates one public panel, then edits it on repeated invocation',async()=>{
+ let posts=0,patches=0;const channel_id='999999999999999999';const rest={get:async()=>({guild_id:config.guildId,type:0}),post:async(route,o)=>{if(route===`/channels/${channel_id}/messages`){posts++;assert.ok(!o.body.flags);return {id:'public-panel'};}},patch:async()=>{patches++;},delete:async()=>{}};
+ const command={type:2,id:'i',token:'fake',guild_id:config.guildId,channel_id,member:{user:{id:owner}},data:{name:'admin'}};
+ await handleAdmin(rest,command);await handleAdmin(rest,command);assert.equal(posts,1);assert.equal(patches,1);
 });

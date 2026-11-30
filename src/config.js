@@ -19,6 +19,9 @@ export const config = {
   aiProvider: env("AI_PROVIDER", "deepseek"),
   aiDailyLimit: boundedInt(env("AI_DAILY_LIMIT", "100"), 1, 1000, "AI daily calls"),
   supportNotes: env("SUPPORT_NOTES"),
+  adminChannel: env("ADMIN_PANEL_CHANNEL_ID"),
+  ticketMaxOpen: 100,
+  ticketCooldownSeconds: 60,
   ticketCategory: env("TICKET_CATEGORY_ID"), // category new tickets go in (optional)
   staffRole: env("STAFF_ROLE_ID"), // sees every ticket, pinged on "Talk to a human" (optional but recommended)
   logChannel: env("TICKET_LOG_CHANNEL_ID"), // gets a transcript when a ticket closes (optional)

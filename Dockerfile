@@ -1,4 +1,5 @@
 FROM node:24-alpine
+RUN apk add --no-cache git openssh-client
 WORKDIR /app
 ENV NODE_ENV=production DATA_DIR=/data PORT=8080
 COPY package.json package-lock.json ./

@@ -44,13 +44,22 @@ export function textsOf(components = []) {
 export function supportPanel() {
   return v2([
     text('# Need help?'),
-    text('Open a private AI support ticket, then describe your issue in the channel.'),
-    sep(),
-    row([{label:'Open AI ticket',id:'support:open',style:STYLE.PRIMARY},
-      ...(config.siteUrl ? [{label:'Website',url:config.siteUrl}] : [])]),
-    text('Ticket text and supported attachments are sent to DeepSeek for AI assistance. Visible to you, staff and server administrators. You can request a human in the ticket.'),
+    row([{label:'Open ticket',id:'support:open',style:STYLE.PRIMARY}]),
+    text('Opening a ticket contacts our support team directly. Please use tickets only for product or account problems. AI helps first; you can ask for a person at any time.'),
+    text('-# Ticket messages are processed by DeepSeek for AI support and visible to staff.'),
   ]);
 }
+export const PROBLEMS={
+  app:{label:'App or launch problem'},
+  key:{label:'Key or account problem'},
+  pay:{label:'Payment problem'},
+  other:{label:'Other'},
+};
+export function ticketModal(){return {custom_id:'support:form',title:'Open a ticket',components:[
+  {type:18,label:'Issue type',component:{type:3,custom_id:'kind',min_values:1,max_values:1,options:Object.entries(PROBLEMS).map(([value,p])=>({value,label:p.label}))}},
+  {type:18,label:'What is happening?',description:'Optional for a listed issue. For Other, briefly describe the problem.',component:{type:4,custom_id:'details',style:2,required:false,max_length:1500,placeholder:'Tell us what went wrong, if you know.'}},
+]};}
+export function field(data,name){return data?.components?.flatMap(c=>[c.component,...(c.components||[])]).find(c=>c?.custom_id===name);}
 
 /** Human help stays available, including when no AI key is configured. */
 export const ticketButtons = (aiOn) => row([

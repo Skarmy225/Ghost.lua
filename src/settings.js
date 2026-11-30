@@ -6,6 +6,9 @@ import { API_BASES, boundedInt, httpsOrigin, snowflake } from './security.js';
 export const store = new EncryptedStore(config.dataDir, process.env.CONFIG_MASTER_KEY, `${config.appId}:${config.guildId}`);
 export const isOwner = (id) => config.ownerIds.includes(id);
 const rules = {
+  adminChannel: v => {if(!snowflake(v))throw new Error('Invalid admin channel');return v;},
+  ticketMaxOpen: v => boundedInt(v,1,500,'Maximum open tickets'),
+  ticketCooldownSeconds: v => boundedInt(v,10,3600,'New-ticket cooldown (seconds)'),
   staffRole: v => { if (!snowflake(v)) throw new Error('Invalid role ID'); return v; },
   ticketCategory: v => { if (!snowflake(v)) throw new Error('Invalid category ID'); return v; },
   logChannel: v => { if (!snowflake(v)) throw new Error('Invalid log channel ID'); return v; },
