@@ -1,4 +1,6 @@
-# Lithium Support 1.1
+# Lithium Support 1.2
+
+Current deployment uses temporary storage by the owner's choice. Updates preserve a captured encrypted baseline; later Discord changes can still be lost on redeploy. No paid disk is attached.
 
 Support-only replacement prepared for Northflank service `ghost-bot`, project `ghostbot`, team `skelet0narmys-team`, Default environment. Management owner: `863853067460018186`. Original uploaded ZIP is preserved. No production deployment was changed.
 
@@ -14,29 +16,25 @@ Private tickets with a form, up to three attachments, explicit AI and account-sh
 4. In the Discord developer portal enable Message Content Intent; leave Interactions Endpoint URL empty. Invite with `bot` and `applications.commands` scopes. Grant only Manage Channels, View Channels, Send Messages, Embed Links, Attach Files and Read Message History. Do not grant Administrator to the bot.
 5. Create a support staff role, ticket category and private ticket-log text channel. Explicitly deny View Channel to @everyone on the log channel and allow only staff, the bot and approved owners; administrators always bypass these restrictions. If the owner is not a server administrator, grant this owner access to the support commands in Server Settings > Integrations.
 6. Start with AI disabled. Run `/support-admin set` for `staffRole`, `ticketCategory`, and `logChannel`. These are Discord IDs, not names. Run `/support-admin status` to check setup.
-7. Configure provider, model, optional image support, provider key, daily cap, and verified product notes. Test with a private staff ticket before enabling AI. Set `aiEnabled=true` only after choosing a model supported by your provider and approving what is shared.
+7. Add a named DeepSeek key and verified support notes. Test with a private staff ticket before enabling AI. The first saved key enables AI automatically; confirm that customers understand what is shared before adding it.
 8. Run `/support-panel` in the customer-facing channel. Run the live acceptance checklist in `MIGRATION.md`.
 
 For a local test, run `node tools/bootstrap.mjs` to create a private `.env` with a random master key. Fill in the IDs/token privately, set `DATA_DIR=./data`, then `npm ci --ignore-scripts` and `npm run dev`. Do not run locally while the hosted bot is using the same Discord application.
 
 ## Discord commands
 
-- `/support-panel`: owner only; posts the support panel in the current channel.
-- `/support-admin status`: private setup/usage status; key presence only.
-- `/support-admin set setting:<name>`: opens an owner-bound form, valid for five minutes and one submission. No secret is prefilled or echoed. Empty key input removes the saved key.
-- `/support-admin audit`: last 15 management changes, with actor/time/setting name, never values.
-- `/support-admin backup`: private download of encrypted state. Recovering it also requires the separately stored host master key and the same application/guild IDs.
-- `/support-admin recover`: run inside a ticket created by this installation after interrupted setup or closure. Restores its saved permissions/topic, disables AI, and posts control buttons.
+- `/support-admin ai action:View`: lists saved DeepSeek key names; a private selector chooses the key the bot uses. Secret values are never shown.
+- `/support-admin ai action:Add`: opens a form with only a key name and API key. The first saved key is used automatically. Further keys can be selected through View.
+- `/support-admin ai action:Delete`: asks for a saved name, then requires an owner-bound confirmation. Deleting the active key stops AI until you select/add another.
+- `/support-admin ai-edit name:<saved name>`: opens an editable saved name and an empty replacement-key field. Blank key input keeps the current key. Names are case-insensitive and unique. Stale edit forms are rejected.
+- `/support-admin set`: staff role, ticket category, ticket logs, support notes, dashboard link and brand colour only. Advanced AI/database fields are hidden.
+- `/support-admin status`: active key name, support channels and open-ticket count.
+- `/support-admin audit`, `backup`, `recover`: existing owner controls remain.
+- `/support-panel`: posts the support panel, owner only.
 
-Owner-only management is enforced in code on every interaction and modal submission. Discord administrators do not automatically become application owners. Command visibility is a separate Discord permission; never rely on visibility as the security check.
+DeepSeek is fixed for this deployment with a preset model and bounded usage defaults. A key name labels a saved credential; it is not an AI model name. AI assistance is optional per ticket. API keys travel through Discord's form submission and are stored encrypted; they are not prefilled, echoed, or placed in audit records. Users should not send secrets in ordinary messages.
 
-## Settings
-
-`staffRole`, `ticketCategory`, `logChannel`, `aiProvider`, `aiModel`, `aiKey`, `aiEnabled`, `aiVision`, `aiMaxReplies`, `aiDailyLimit`, `aiCooldownMs`, `supportNotes`, `siteUrl`, `brandColor` (decimal RGB), `supabaseUrl`, `supabaseKey`.
-
-Providers are restricted to `deepseek`, `openai`, `groq`, and `openrouter`. Arbitrary API endpoints are deliberately rejected. Change provider first, then model and key: changing provider clears its previous key and disables AI, preventing accidental key forwarding to another vendor. Changing the Supabase origin clears its old key too.
-
-Private forms still pass through Discord. They are not password-masked or end-to-end encrypted secret storage. An owner can instead set API secrets directly in the host; saved Discord settings take precedence over bootstrap environment settings. Never submit keys as ordinary channel messages or slash-command arguments.
+Support notes provide verified product instructions and known fixes to the AI on each answer. They do not execute commands. Supabase is an optional, currently disabled account lookup, not a requirement for ticket support. Its account-sharing form field appears only when that integration is configured. The dashboard link is only a website shortcut, not an AI API URL.
 
 ## Persistence, backup and recovery
 
@@ -65,4 +63,4 @@ Before enabling, a database administrator must provision and verify SELECT-only 
 
 ## Validation
 
-`npm run check`, `npm test`, and `npm audit --omit=dev` passed locally on 2026-11-30 (17 tests, zero known dependency advisories). See `SECURITY-REVIEW.md`. No real Discord messages, tickets or paid AI requests were used. Docker build, actual permissions, provider compatibility and Northflank volume persistence remain to be tested live.
+`npm run check`, `npm test`, and `npm audit --omit=dev` passed locally on 2026-11-30 (22 tests, zero known dependency advisories). See `SECURITY-REVIEW.md`. No real Discord messages, tickets or paid AI requests were used. Docker build, actual permissions, provider compatibility and Northflank volume persistence remain to be tested live.

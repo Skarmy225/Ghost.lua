@@ -1,5 +1,6 @@
 import { config } from './config.js';
 import { EncryptedStore } from './store.js';
+import { initializeProfiles } from './ai-profiles.js';
 import { API_BASES, boundedInt, httpsOrigin, snowflake } from './security.js';
 
 export const store = new EncryptedStore(config.dataDir, process.env.CONFIG_MASTER_KEY, `${config.appId}:${config.guildId}`);
@@ -39,6 +40,8 @@ export async function initSettings() {
   await store.init();
   for (const [name, value] of Object.entries(store.data.settings)) config[name] = validateSetting(name, String(value));
   config.aiBase = API_BASES[config.aiProvider];
+  initializeProfiles();
+  await store.save();
 }
 export async function updateSetting(actor, name, value) {
   if (!isOwner(actor)) throw new Error('Owner only');

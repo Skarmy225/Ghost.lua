@@ -1,18 +1,23 @@
 import { randomBytes } from 'node:crypto';
 import { Routes } from '@discordjs/core';
 import { config } from './config.js';
-import { store, settingNames, secretNames, isOwner, updateSetting, validateSetting } from './settings.js';
+import { store, secretNames, isOwner, updateSetting, validateSetting } from './settings.js';
 import { safeLog } from './security.js';
 import { readFile } from 'node:fs/promises';
+import { handleAiAdmin } from './ai-admin.js';
 import { recoverTicket } from './tickets.js';
 
+const visibleSettings = ['staffRole','ticketCategory','logChannel','supportNotes','siteUrl','brandColor'];
+const labels = {staffRole:'Staff role',ticketCategory:'Ticket category',logChannel:'Ticket logs',supportNotes:'Support notes',siteUrl:'Dashboard link',brandColor:'Brand colour'};
 export const adminCommand = {
   name: 'support-admin', description: 'Owner management (private replies)', type: 1,
   default_member_permissions: '0', contexts: [0],
   options: [
-    { type: 1, name: 'status', description: 'Show setup and daily AI usage; never reveals keys' },
+    {type:1,name:'ai',description:'Manage named DeepSeek keys',options:[{type:3,name:'action',description:'Choose an action',required:true,choices:[{name:'View',value:'view'},{name:'Delete',value:'delete'},{name:'Add',value:'add'}]}]},
+    {type:1,name:'ai-edit',description:'Edit a saved AI key by name',options:[{type:3,name:'name',description:'Saved key name',required:true,min_length:1,max_length:40}]},
+    { type: 1, name: 'status', description: 'Show support setup and active AI name' },
     { type: 1, name: 'set', description: 'Change a setting through a private form', options: [
-      { type: 3, name: 'setting', description: 'Setting to change', required: true, choices: settingNames.map(name => ({name, value: name})) },
+      { type: 3, name: 'setting', description: 'Setting to change', required: true, choices: visibleSettings.map(name => ({name:labels[name], value: name})) },
     ] },
     { type: 1, name: 'audit', description: 'Show recent management actions without values' },
     { type: 1, name: 'backup', description: 'Download encrypted settings and ticket state (master key stays on host)' },
@@ -21,6 +26,7 @@ export const adminCommand = {
 };
 const forms = new Map();
 export async function handleAdmin(rest, i) {
+  if (await handleAiAdmin(rest,i)) return true;
   const isCommand = i.type === 2 && i.data?.name === 'support-admin';
   const isForm = i.type === 5 && i.data?.custom_id?.startsWith('admin:');
   if (!isCommand && !isForm) return false;
@@ -30,14 +36,11 @@ export async function handleAdmin(rest, i) {
   if (isCommand) {
     const option = i.data.options?.[0];
     if (option?.name === 'status') {
-      const today = new Date().toISOString().slice(0, 10);
       await respond([
-        `AI: ${config.aiEnabled ? 'enabled' : 'disabled'}; key ${config.aiKey ? 'saved' : 'missing'}`,
-        `Provider: ${config.aiProvider}; model: ${config.aiModel}; image support: ${config.aiVision ? 'enabled' : 'disabled'}`,
-        `Limits: ${config.aiMaxReplies} calls/ticket; ${store.data.usage[today] || 0}/${config.aiDailyLimit} calls today (UTC)`,
+        `AI: ${config.activeAiName || 'none saved'}`,
         `Staff role: ${config.staffRole || 'missing'}; category: ${config.ticketCategory || 'missing'}; transcript channel: ${config.logChannel || 'missing'}`,
-        `Account lookup key: ${config.supabaseKey ? 'saved' : 'missing'}; active tickets: ${Object.keys(store.data.tickets).length}`,
-        'Settings are encrypted on the mounted data disk. AI is optional per ticket. Keys are never displayed.',
+        `Open tickets: ${Object.keys(store.data.tickets).length}`,
+
       ].join('\n'));
     } else if (option?.name === 'backup') {
       await rest.post(Routes.interactionCallback(i.id,i.token),{body:{type:5,data:{flags:64}}});
@@ -55,14 +58,14 @@ export async function handleAdmin(rest, i) {
       await respond(store.data.audit.slice(-15).map(x => `${x.at} | ${x.actor} | ${x.setting}`).join('\n') || 'No setting changes.');
     } else if (option?.name === 'set') {
       const name = option.options?.find(x => x.name === 'setting')?.value;
-      if (!settingNames.includes(name)) { await respond('Unknown setting.'); return true; }
+      if (!visibleSettings.includes(name)) { await respond('Unknown setting.'); return true; }
       for (const [key, value] of forms) if (value.expires < Date.now() || value.actor === actor) forms.delete(key);
       const nonce = randomBytes(16).toString('hex');
       forms.set(nonce, {actor, guild: i.guild_id, channel: i.channel?.id ?? i.channel_id, name, expires: Date.now()+300000});
       const secret = secretNames.has(name);
       await rest.post(Routes.interactionCallback(i.id, i.token), { body: {type: 9, data: {
-        custom_id: `admin:${nonce}`, title: `Set ${name}`,
-        components: [{type: 18, label: secret ? 'New key (blank removes saved key)' : name,
+        custom_id: `admin:${nonce}`, title: labels[name] || name,
+        components: [{type: 18, label: secret ? 'New key (blank removes saved key)' : (labels[name] || name),
           description: secret ? 'Discord processes this form. Keys are never echoed. Use only your own provider keys.' : 'Saved immediately. Role/category changes apply to newly opened tickets.',
           component: {type: 4, custom_id: 'value', style: name === 'supportNotes' ? 2 : 1, required: false,
             max_length: name === 'supportNotes' ? 3500 : secret ? 2000 : 200,

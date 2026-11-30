@@ -93,11 +93,11 @@ export function ticketModal() {
         description: "Optional: sends ticket text/logs and supported images to our AI provider. Otherwise staff only.",
         component: { type: 23, custom_id: "consent", default: false },
       },
-      {
+      ...(config.supabaseUrl && config.supabaseKey ? [{
         type: 18, label: "Share my plan and PC status",
         description: "Optional: share your plan and PC status with support and the AI provider",
         component: { type: 23, custom_id: "share", default: false },
-      },
+      }] : []),
     ],
   };
 }

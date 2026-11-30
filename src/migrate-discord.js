@@ -1,3 +1,11 @@
+import {access, copyFile, mkdir} from 'node:fs/promises';
+import {join} from 'node:path';
+// Preserve this controlled update's encrypted snapshot without buying persistent storage.
+const seed='/run/lithium/ui-seed.enc.json', destination=join(process.env.DATA_DIR || '/data','state.enc.json');
+try {await access(destination);} catch(e) {
+  if(e.code!=='ENOENT')throw e;
+  try {await access(seed);await mkdir(process.env.DATA_DIR || '/data',{recursive:true});await copyFile(seed,destination);} catch(seedError){if(seedError.code!=='ENOENT')throw seedError;}
+}
 // One-time transition for this existing application. Invoked explicitly by the host command.
 const base='https://discord.com/api/v10';
 const headers={Authorization:`Bot ${process.env.DISCORD_TOKEN}`,'Content-Type':'application/json'};

@@ -46,17 +46,18 @@ test('only explicit owner ID can update settings, including with an Administrato
   let response;await handleAdmin({post:async(_,options)=>{response=options.body.data;}},{type:2,guild_id:config.guildId,id:'i',token:'fake',member:{user:{id:customer},permissions:'8'},data:{name:'support-admin',options:[{name:'status'}]}});
   assert.match(response.content,/Only/);assert.equal(response.flags,64);
 });
-test('secret modal never prefills or echoes saved key; nonce is single use and owner bound',async()=>{
-  await updateSetting(owner,'aiKey','test-secret-value');let modal;
-  const rest={post:async(_,o)=>{if(o.body.type===9)modal=o.body.data;},patch:async()=>{}};
+test('AI add form is private, owner bound, single use and never echoes a key',async()=>{
+  const {listProfiles}=await import('../src/ai-profiles.js');let modal;const responses=[];
+  const rest={post:async(_,o)=>{responses.push(o.body);if(o.body.type===9)modal=o.body.data;},patch:async(_,o)=>responses.push(o.body)};
   const base={guild_id:config.guildId,id:'i',token:'fake',channel_id:channel,member:{user:{id:owner}}};
-  await handleAdmin(rest,{...base,type:2,data:{name:'support-admin',options:[{name:'set',options:[{name:'setting',value:'aiKey'}]}]}});
-  assert.ok(modal);assert.ok(!JSON.stringify(modal).includes('test-secret-value'));assert.ok(!('value' in modal.components[0].component));
-  const submit={...base,type:5,data:{custom_id:modal.custom_id,components:[{component:{value:'new-secret'}}]}};
-  await handleAdmin(rest,{...submit,member:{user:{id:customer}}});assert.equal(config.aiKey,'test-secret-value');
-  await handleAdmin(rest,submit);assert.equal(config.aiKey,'new-secret');
-  await handleAdmin(rest,{...submit,data:{...submit.data,components:[{component:{value:'replayed'}}]}});assert.equal(config.aiKey,'new-secret');
-  assert.ok(!JSON.stringify(store.data.audit).includes('new-secret'));
+  await handleAdmin(rest,{...base,type:2,data:{name:'support-admin',options:[{name:'ai',options:[{name:'action',value:'add'}]}]}});
+  assert.ok(modal);assert.equal(modal.components.length,2);assert.ok(!('value' in modal.components[1].component));
+  const key='sk-test-secret-value-00000001';
+  const submit={...base,type:5,data:{custom_id:modal.custom_id,components:[{component:{custom_id:'name',value:'Main key'}},{component:{custom_id:'key',value:key}}]}};
+  await handleAdmin(rest,{...submit,member:{user:{id:customer}}});assert.equal(listProfiles().length,0);
+  await handleAdmin(rest,submit);assert.equal(listProfiles().length,1);assert.equal(config.aiKey,key);assert.equal(config.aiEnabled,true);
+  await handleAdmin(rest,submit);assert.equal(listProfiles().length,1);
+  assert.ok(!JSON.stringify(responses).includes(key));assert.ok(!JSON.stringify(store.data.audit).includes(key));
 });
 test('AI quota reservations are persistent and concurrent calls cannot exceed quota',async()=>{
   config.aiMaxReplies=20;config.aiDailyLimit=2;store.data.usage={};const t={aiCalls:0};store.data.tickets.quota=t;
@@ -128,4 +129,40 @@ test('staff takeover suppresses an already-running AI answer',async()=>{
   globalThis.fetch=async()=>{called();return new Promise(r=>{release=r;});};
   try {const op=tickets.runAnswer(channel);await waiting;await tickets.onMessage({guild_id:config.guildId,channel_id:channel,author:{id:owner},member:{roles:[]}});release(new Response(JSON.stringify({choices:[{message:{content:'Stale response'}}]})));await op;assert.equal(sentAI,false);assert.equal(t.ai,false);}
   finally{globalThis.fetch=original;}
+});
+
+test('simple AI menu has exactly View, Delete, Add; advanced and database settings are hidden',async()=>{
+  const {adminCommand}=await import('../src/admin.js');
+  const ai=adminCommand.options.find(x=>x.name==='ai');assert.deepEqual(ai.options[0].choices.map(x=>x.name),['View','Delete','Add']);
+  const visible=adminCommand.options.find(x=>x.name==='set').options[0].choices.map(x=>x.value);
+  for(const name of ['aiProvider','aiModel','aiKey','aiEnabled','aiVision','aiMaxReplies','aiDailyLimit','aiCooldownMs','supabaseUrl','supabaseKey'])assert.ok(!visible.includes(name));
+});
+test('named AI edit keeps a blank key, rejects collisions and stale forms, and never exposes credentials',async()=>{
+  const {listProfiles,changeProfile,profileByName}=await import('../src/ai-profiles.js');
+  const main=profileByName('main KEY');assert.ok(main);
+  await assert.rejects(changeProfile(customer,'add',{name:'Forbidden',key:'sk-test-value-11111111'}),/Owner/);
+  await assert.rejects(changeProfile(owner,'add',{name:'MAIN KEY',key:'sk-test-value-11111111'}),/already exists/);
+  const saved=store.data.aiProfiles[main.id].key;
+  await changeProfile(owner,'edit',{id:main.id,name:'Renamed key',key:'',version:0});assert.equal(store.data.aiProfiles[main.id].key,saved);
+  await assert.rejects(changeProfile(owner,'edit',{id:main.id,name:'Stale name',key:'',version:0}),/changed/);
+  assert.equal(profileByName('Renamed key').id,main.id);assert.ok(!JSON.stringify(listProfiles()).includes(saved));
+  const file=await readFile(store.path,'utf8');assert.ok(!file.includes(saved));
+});
+test('editing by name opens a prefilled name field and an empty API key field',async()=>{
+  let modal;const rest={post:async(_,o)=>{if(o.body.type===9)modal=o.body.data;}};
+  await handleAdmin(rest,{type:2,id:'i',token:'fake',guild_id:config.guildId,channel_id:channel,member:{user:{id:owner}},data:{name:'support-admin',options:[{name:'ai-edit',options:[{name:'name',value:'Renamed key'}]}]}});
+  assert.equal(modal.components[0].component.value,'Renamed key');assert.ok(!('value' in modal.components[1].component));
+});
+test('deleting the active key stops AI and does not silently use another saved credential',async()=>{
+  const {changeProfile,profileByName,listProfiles}=await import('../src/ai-profiles.js');
+  const main=profileByName('Renamed key');await changeProfile(owner,'activate',{id:main.id});
+  await changeProfile(owner,'add',{name:'Spare',key:'sk-test-spare-value-111111'});
+  await changeProfile(owner,'delete',{id:main.id});assert.equal(config.aiEnabled,false);assert.equal(config.aiKey,'');assert.equal(listProfiles().length,1);
+  await changeProfile(owner,'activate',{id:profileByName('Spare').id});assert.equal(config.aiEnabled,true);assert.equal(config.activeAiName,'Spare');
+});
+test('deleted profiles cannot be resurrected from legacy credentials during startup',async()=>{
+  const {initializeProfiles,changeProfile,listProfiles}=await import('../src/ai-profiles.js');
+  for(const p of listProfiles())await changeProfile(owner,'delete',{id:p.id});
+  config.aiProvider='deepseek';config.aiKey='sk-old-environment-key-11111111';store.data.settings.aiKey=config.aiKey;
+  initializeProfiles();assert.equal(listProfiles().length,0);assert.equal(config.aiKey,'');assert.ok(!('aiKey' in store.data.settings));
 });
