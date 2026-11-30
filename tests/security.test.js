@@ -1,0 +1,131 @@
+import test, { after } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { EncryptedStore } from '../src/store.js';
+import { attachmentUrl, readBounded, signTicket, redact } from '../src/security.js';
+
+const dir=await mkdtemp(join(tmpdir(),'lithium-tests-'));
+Object.assign(process.env,{DISCORD_TOKEN:'test-only-not-a-real-token', DISCORD_APP_ID:'111111111111111111',DISCORD_GUILD_ID:'222222222222222222',CONFIG_MASTER_KEY:randomBytes(32).toString('base64'),DATA_DIR:join(dir,'main')});
+const {config, loadKnowledge}=await import('../src/config.js');
+const {store,initSettings,updateSetting,validateSetting,reserveAiCall}=await import('../src/settings.js');
+const {handleAdmin}=await import('../src/admin.js');
+const {messagePages,archiveTranscript}=await import('../src/transcripts.js');
+const tickets=await import('../src/tickets.js');
+const {askAI}=await import('../src/ai.js');
+await initSettings();
+const owner='863853067460018186', customer='333333333333333333', channel='444444444444444444', staff='555555555555555555', logs='666666666666666666', category='777777777777777777';
+after(async()=>{tickets.stopTickets();await store.close();await rm(dir,{recursive:true,force:true});});
+
+test('encrypted state survives restart; neither key nor ticket text appears on disk',async()=>{
+  const path=join(dir,'roundtrip'),key=randomBytes(32).toString('base64');
+  const a=new EncryptedStore(path,key,'scope');await a.init();a.data.settings.aiKey='private-value';a.data.tickets.test={initialText:'private customer text'};await a.save();await a.close();
+  const raw=await readFile(join(path,'state.enc.json'),'utf8');assert.ok(!raw.includes('private-value'));assert.ok(!raw.includes('private customer text'));
+  const b=new EncryptedStore(path,key,'scope');await b.init();assert.equal(b.data.settings.aiKey,'private-value');await b.close();
+});
+test('tampered ciphertext fails closed',async()=>{
+  const path=join(dir,'tamper'),key=randomBytes(32).toString('base64');const a=new EncryptedStore(path,key,'scope');await a.init();await a.close();
+  const file=join(path,'state.enc.json');const record=JSON.parse(await readFile(file));record.tag=Buffer.alloc(16).toString('base64');await writeFile(file,JSON.stringify(record));
+  await assert.rejects(new EncryptedStore(path,key,'scope').init(),/cannot be decrypted/);
+});
+test('another writer cannot open the active state directory',async()=>{await assert.rejects(new EncryptedStore(config.dataDir,process.env.CONFIG_MASTER_KEY,`${config.appId}:${config.guildId}`).init(),{code:'EEXIST'});});
+test('SSRF and redirects to arbitrary attachment hosts are excluded',()=>{
+  for(const url of ['http://cdn.discordapp.com/attachments/a','https://127.0.0.1/attachments/a','https://cdn.discordapp.com.evil.test/attachments/a','https://cdn.discordapp.com:8443/attachments/a','https://cdn.discordapp.com/api/a'])assert.throws(()=>attachmentUrl(url));
+  assert.ok(attachmentUrl('https://cdn.discordapp.com/attachments/1/2/log.txt?ex=123'));
+});
+test('streamed responses cannot bypass size caps',async()=>{await assert.rejects(readBounded(new Response('123456789'),4),/too large/);});
+test('settings reject arbitrary fields, provider URLs, oversized quotas, and service-role credentials',()=>{
+  assert.throws(()=>validateSetting('__proto__','x'));assert.throws(()=>validateSetting('aiProvider','https://evil.test'));
+  assert.throws(()=>validateSetting('aiDailyLimit','1001'));assert.throws(()=>validateSetting('aiCooldownMs','-1'));
+  const jwt=`x.${Buffer.from(JSON.stringify({role:'service_role'})).toString('base64url')}.x`;assert.throws(()=>validateSetting('supabaseKey',jwt));
+});
+test('only explicit owner ID can update settings, including with an Administrator interaction',async()=>{
+  await assert.rejects(updateSetting(customer,'aiKey','do-not-save'),/Owner/);
+  let response;await handleAdmin({post:async(_,options)=>{response=options.body.data;}},{type:2,guild_id:config.guildId,id:'i',token:'fake',member:{user:{id:customer},permissions:'8'},data:{name:'support-admin',options:[{name:'status'}]}});
+  assert.match(response.content,/Only/);assert.equal(response.flags,64);
+});
+test('secret modal never prefills or echoes saved key; nonce is single use and owner bound',async()=>{
+  await updateSetting(owner,'aiKey','test-secret-value');let modal;
+  const rest={post:async(_,o)=>{if(o.body.type===9)modal=o.body.data;},patch:async()=>{}};
+  const base={guild_id:config.guildId,id:'i',token:'fake',channel_id:channel,member:{user:{id:owner}}};
+  await handleAdmin(rest,{...base,type:2,data:{name:'support-admin',options:[{name:'set',options:[{name:'setting',value:'aiKey'}]}]}});
+  assert.ok(modal);assert.ok(!JSON.stringify(modal).includes('test-secret-value'));assert.ok(!('value' in modal.components[0].component));
+  const submit={...base,type:5,data:{custom_id:modal.custom_id,components:[{component:{value:'new-secret'}}]}};
+  await handleAdmin(rest,{...submit,member:{user:{id:customer}}});assert.equal(config.aiKey,'test-secret-value');
+  await handleAdmin(rest,submit);assert.equal(config.aiKey,'new-secret');
+  await handleAdmin(rest,{...submit,data:{...submit.data,components:[{component:{value:'replayed'}}]}});assert.equal(config.aiKey,'new-secret');
+  assert.ok(!JSON.stringify(store.data.audit).includes('new-secret'));
+});
+test('AI quota reservations are persistent and concurrent calls cannot exceed quota',async()=>{
+  config.aiMaxReplies=20;config.aiDailyLimit=2;store.data.usage={};const t={aiCalls:0};store.data.tickets.quota=t;
+  const results=await Promise.all([reserveAiCall(t),reserveAiCall(t),reserveAiCall(t)]);assert.equal(results.filter(Boolean).length,2);assert.equal(t.aiCalls,2);delete store.data.tickets.quota;store.data.usage={};await store.save();
+});
+test('pagination captures more than 100 messages',async()=>{
+  const all=Array.from({length:250},(_,i)=>({id:String(1000-i)}));let calls=0,count=0;
+  const rest={get:async(_,o)=>{calls++;const before=o.query.get('before');const start=before?all.findIndex(x=>x.id===before)+1:0;return all.slice(start,start+100);}};
+  for await(const page of messagePages(rest,channel))count+=page.length;
+  assert.equal(count,250);assert.equal(calls,4);
+});
+test('transcript refuses public log channels and propagates upload failures',async()=>{
+  config.staffRole=staff;config.logChannel=logs;
+  await assert.rejects(archiveTranscript({get:async()=>({guild_id:config.guildId,type:0,permission_overwrites:[]})},channel,customer,owner),/Private/);
+  const rest={get:async(route)=>{
+    if(route===`/channels/${logs}`)return {guild_id:config.guildId,type:0,permission_overwrites:[{id:config.guildId,deny:'1024',allow:'0'}]};
+    if(route===`/channels/${channel}`)return {permission_overwrites:[{id:config.appId,allow:'65536',deny:'0'}]};
+    return [{id:'a',content:'test',author:{id:customer}}];
+  },post:async()=>{throw new Error('Upload failed');}};
+  // A one-page history and then end, so test specifically exercises upload failure.
+  let seen=false;const get=rest.get;rest.get=async(route,o)=>route.endsWith('/messages')?(seen?[]:(seen=true,[{id:'a',content:'test',author:{id:customer}}])):get(route,o);
+  await assert.rejects(archiveTranscript(rest,channel,customer,owner),/Upload failed/);
+});
+test('close keeps ticket and restores permission overwrites if transcript upload fails',async()=>{
+  config.staffRole=staff;config.logChannel=logs;
+  const t={owner:customer,ai:true,generation:0};store.data.tickets[channel]=t;let deleted=false,patches=0;
+  const topic=`lithium-ticket:${customer}:${signTicket(store.key,config.guildId,channel,customer)}`;
+  const source={id:channel,guild_id:config.guildId,topic,permission_overwrites:[{id:config.appId,allow:'68608',deny:'0'}]};
+  const fake={get:async(route,o)=>{
+    if(route===`/channels/${channel}`)return source;
+    if(route===`/channels/${logs}`)return {guild_id:config.guildId,type:0,permission_overwrites:[{id:config.guildId,deny:'1024',allow:'0'}]};
+    if(route.endsWith('/messages'))return o.query.get('before')?[]:[{id:'first',content:'hello',author:{id:customer}}];
+    throw new Error('Unexpected read');
+  },post:async(route)=>{if(route===`/channels/${logs}/messages`)throw new Error('No upload');return {id:'response'};},patch:async(route)=>{if(route===`/channels/${channel}`)patches++;return source;},delete:async()=>{deleted=true;}};
+  tickets.initTickets(fake);tickets.setBotUser(config.appId);
+  await tickets.onInteraction({type:3,id:'i',token:'fake',guild_id:config.guildId,channel_id:channel,member:{user:{id:customer}},data:{custom_id:'support:close-yes'}});
+  assert.equal(deleted,false);assert.ok(store.data.tickets[channel]);assert.equal(t.ai,false);assert.equal(patches,2);delete store.data.tickets[channel];
+});
+test('two concurrent opening forms produce one ticket, with explicit private overwrites and opt-in AI',async()=>{
+  config.staffRole=staff;config.ticketCategory=category;config.logChannel=logs;let created=0;
+  const fake={get:async(route)=>route.endsWith('/roles')?[{id:staff}]:{guild_id:config.guildId,type:4},post:async(route,o)=>{
+    if(route===`/guilds/${config.guildId}/channels`){created++;await new Promise(r=>setTimeout(r,10));assert.ok(o.body.permission_overwrites.some(p=>p.id===config.guildId&&p.deny==='1024'));return {id:channel,guild_id:config.guildId};}return {id:'header'};
+  },patch:async(route,o)=>({id:channel,guild_id:config.guildId,...o.body})};
+  tickets.initTickets(fake);tickets.setBotUser(config.appId);
+  const form={type:5,id:'i',token:'fake',guild_id:config.guildId,channel_id:'panel',member:{user:{id:customer,username:'tester'}},data:{custom_id:'support:form',components:[{component:{custom_id:'kind',value:'other'}},{component:{custom_id:'details',value:'A real test problem description'}}]}};
+  await Promise.all([tickets.onInteraction(form),tickets.onInteraction({...form,id:'i2'})]);
+  assert.equal(created,1);assert.equal(store.data.tickets[channel].ai,false);assert.equal(store.data.tickets[channel].share,false);
+});
+test('notes refresh per answer; provider error content is not returned; redirect following is disabled',async()=>{
+  const original=globalThis.fetch;let body,redirect;
+  globalThis.fetch=async(_,o)=>{body=JSON.parse(o.body);redirect=o.redirect;return new Response(JSON.stringify({choices:[{message:{content:'Helpful reply'}}]}),{status:200});};
+  try{config.supportNotes='Verified note one';config.aiKey='key';assert.match(loadKnowledge(),/Verified note one/);await askAI([{role:'user',content:'help'}],null);assert.match(body.messages[0].content,/Verified note one/);config.supportNotes='Verified note two';await askAI([{role:'user',content:'help'}],null);assert.match(body.messages[0].content,/Verified note two/);assert.equal(redirect,'error');
+    globalThis.fetch=async()=>new Response(JSON.stringify({error:{message:'sensitive-provider-body'}}),{status:401});assert.equal(await askAI([],null),null);
+  }finally{globalThis.fetch=original;}
+});
+test('common credentials in logs are redacted',()=>{assert.ok(!redact('api_key=privatevalue password=abc').includes('privatevalue'));});
+test('provider changes clear old credentials instead of forwarding them to another vendor',async()=>{
+  config.aiProvider='deepseek';config.aiKey='old-provider-key';config.aiEnabled=true;
+  await updateSetting(owner,'aiProvider','openai');assert.equal(config.aiKey,'');assert.equal(config.aiEnabled,false);
+  assert.equal(store.data.settings.aiKey,'');assert.equal(config.aiBase,'https://api.openai.com/v1');
+});
+test('staff takeover suppresses an already-running AI answer',async()=>{
+  const t=store.data.tickets[channel];Object.assign(t,{ai:true,consent:true,closing:false,generation:0,aiCalls:0});
+  config.aiEnabled=true;config.aiKey='test-key';config.aiDailyLimit=100;store.data.usage={};
+  const topic=`lithium-ticket:${customer}:${signTicket(store.key,config.guildId,channel,customer)}`;
+  let sentAI=false;const fake={get:async(route)=>route===`/channels/${channel}`?{id:channel,guild_id:config.guildId,topic}:[{id:'last',content:'Please help with this error',author:{id:customer}}],post:async(_,o)=>{if(JSON.stringify(o).includes('**Lithium AI**'))sentAI=true;},patch:async()=>{}};
+  tickets.initTickets(fake);tickets.rememberChannel({id:channel,guild_id:config.guildId,topic});
+  const original=globalThis.fetch;let release,called;const waiting=new Promise(r=>{called=r;});
+  globalThis.fetch=async()=>{called();return new Promise(r=>{release=r;});};
+  try {const op=tickets.runAnswer(channel);await waiting;await tickets.onMessage({guild_id:config.guildId,channel_id:channel,author:{id:owner},member:{roles:[]}});release(new Response(JSON.stringify({choices:[{message:{content:'Stale response'}}]})));await op;assert.equal(sentAI,false);assert.equal(t.ai,false);}
+  finally{globalThis.fetch=original;}
+});
