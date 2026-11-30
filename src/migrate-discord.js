@@ -26,7 +26,7 @@ try {
   const guild=process.env.DISCORD_GUILD_ID;
   const member=await request(`/guilds/${guild}/members/${me.id}`);
   if(member.nick && member.nick!=='Lithium') await request(`/guilds/${guild}/members/@me`,'PATCH',{nick:'Lithium'});
-  const legacy=new Set(['script','reset','setup','burn','count','stats']);
+  const legacy=new Set(['script','reset','setup','burn','count','stats','support-admin','support-panel']);
   for(const scope of [`/applications/${me.id}/guilds/${guild}/commands`,`/applications/${me.id}/commands`]) {
     const commands=await request(scope);
     for(const command of commands)if(legacy.has(command.name)) {await request(`${scope}/${command.id}`,'DELETE');console.log(`Migration: removed legacy command /${command.name}`);}

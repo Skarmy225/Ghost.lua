@@ -19,6 +19,17 @@ await initSettings();
 const owner='863853067460018186', customer='333333333333333333', channel='444444444444444444', staff='555555555555555555', logs='666666666666666666', category='777777777777777777';
 after(async()=>{tickets.stopTickets();await store.close();await rm(dir,{recursive:true,force:true});});
 
+async function navigate(rest,base,labels) {
+  let data;
+  const wrapped={...rest,post:async(route,o)=>{data=o.body.data;return rest.post(route,o);}};
+  await handleAdmin(wrapped,{...base,type:2,data:{name:'admin'}});
+  for(const label of labels) {
+    const button=data.components.flatMap(r=>r.components||[]).find(c=>c.label===label);
+    assert.ok(button,`Missing button ${label}`);
+    await handleAdmin(wrapped,{...base,type:3,data:{custom_id:button.custom_id}});
+  }
+  return data;
+}
 test('encrypted state survives restart; neither key nor ticket text appears on disk',async()=>{
   const path=join(dir,'roundtrip'),key=randomBytes(32).toString('base64');
   const a=new EncryptedStore(path,key,'scope');await a.init();a.data.settings.aiKey='private-value';a.data.tickets.test={initialText:'private customer text'};await a.save();await a.close();
@@ -43,14 +54,14 @@ test('settings reject arbitrary fields, provider URLs, oversized quotas, and ser
 });
 test('only explicit owner ID can update settings, including with an Administrator interaction',async()=>{
   await assert.rejects(updateSetting(customer,'aiKey','do-not-save'),/Owner/);
-  let response;await handleAdmin({post:async(_,options)=>{response=options.body.data;}},{type:2,guild_id:config.guildId,id:'i',token:'fake',member:{user:{id:customer},permissions:'8'},data:{name:'support-admin',options:[{name:'status'}]}});
+  let response;await handleAdmin({post:async(_,options)=>{response=options.body.data;}},{type:2,guild_id:config.guildId,id:'i',token:'fake',member:{user:{id:customer},permissions:'8'},data:{name:'admin'}});
   assert.match(response.content,/Only/);assert.equal(response.flags,64);
 });
 test('AI add form is private, owner bound, single use and never echoes a key',async()=>{
   const {listProfiles}=await import('../src/ai-profiles.js');let modal;const responses=[];
   const rest={post:async(_,o)=>{responses.push(o.body);if(o.body.type===9)modal=o.body.data;},patch:async(_,o)=>responses.push(o.body)};
   const base={guild_id:config.guildId,id:'i',token:'fake',channel_id:channel,member:{user:{id:owner}}};
-  await handleAdmin(rest,{...base,type:2,data:{name:'support-admin',options:[{name:'ai',options:[{name:'action',value:'add'}]}]}});
+  await navigate(rest,base,['AI','Keys','Add']);
   assert.ok(modal);assert.equal(modal.components.length,2);assert.ok(!('value' in modal.components[1].component));
   const key='sk-test-secret-value-00000001';
   const submit={...base,type:5,data:{custom_id:modal.custom_id,components:[{component:{custom_id:'name',value:'Main key'}},{component:{custom_id:'key',value:key}}]}};
@@ -131,11 +142,36 @@ test('staff takeover suppresses an already-running AI answer',async()=>{
   finally{globalThis.fetch=original;}
 });
 
-test('simple AI menu has exactly View, Delete, Add; advanced and database settings are hidden',async()=>{
-  const {adminCommand}=await import('../src/admin.js');
-  const ai=adminCommand.options.find(x=>x.name==='ai');assert.deepEqual(ai.options[0].choices.map(x=>x.name),['View','Delete','Add']);
-  const visible=adminCommand.options.find(x=>x.name==='set').options[0].choices.map(x=>x.value);
-  for(const name of ['aiProvider','aiModel','aiKey','aiEnabled','aiVision','aiMaxReplies','aiDailyLimit','aiCooldownMs','supabaseUrl','supabaseKey'])assert.ok(!visible.includes(name));
+test('admin has no slash options and grouped keys, limits, role/channel pickers',async()=>{
+  const {adminCommand}=await import('../src/admin.js');assert.equal(adminCommand.name,'admin');assert.ok(!adminCommand.options);
+  const base={id:'i',token:'fake',guild_id:config.guildId,channel_id:channel,member:{user:{id:owner}}};
+  const rest={post:async()=>{}};
+  const keys=await navigate(rest,base,['AI','Keys']);assert.deepEqual(keys.components[0].components.map(b=>b.label),['View','Add','Edit','Delete','Back']);
+  const limits=await navigate(rest,base,['AI','Settings']);assert.match(limits.content,/changing keys does not reset/);
+  assert.deepEqual(limits.components[0].components.map(b=>b.label),['Daily AI calls','Replies per ticket','Reply delay (seconds)','Back']);
+  const role=await navigate(rest,base,['Tickets','Staff role']);assert.equal(role.components[0].components[0].type,6);
+  const category=await navigate(rest,base,['Tickets','Ticket category']);assert.deepEqual(category.components[0].components[0].channel_types,[4]);
+});
+test('settings forms bind owner and channel, convert seconds, reject bounds and replay',async()=>{
+  const base={id:'i',token:'fake',guild_id:config.guildId,channel_id:channel,member:{user:{id:owner}}};
+  let latest;const rest={post:async(_,o)=>{latest=o.body.data;},patch:async(_,o)=>{latest=o.body;}};
+  let form=await navigate(rest,base,['AI','Settings','Reply delay (seconds)']);
+  const submit={...base,type:5,data:{custom_id:form.custom_id,components:[{component:{custom_id:'value',value:'4.5'}}]}};
+  const before=config.aiCooldownMs;
+  await handleAdmin(rest,{...submit,channel_id:logs});assert.match(latest.content,/expired/);assert.equal(config.aiCooldownMs,before);
+  await handleAdmin(rest,{...submit,member:{user:{id:customer}}});assert.match(latest.content,/Only/);
+  await handleAdmin(rest,submit);assert.equal(config.aiCooldownMs,4500);assert.match(latest.content,/saved/);
+  await handleAdmin(rest,submit);assert.match(latest.content,/expired/);
+  form=await navigate(rest,base,['AI','Settings','Daily AI calls']);
+  await handleAdmin(rest,{...base,type:5,data:{custom_id:form.custom_id,components:[{component:{custom_id:'value',value:'1001'}}]}});
+  assert.match(latest.content,/Not saved/);
+});
+test('transcript picker rejects public channels before storing',async()=>{
+  const base={id:'i',token:'fake',guild_id:config.guildId,channel_id:channel,member:{user:{id:owner}}};
+  let latest;const rest={post:async()=>{},get:async()=>({guild_id:config.guildId,type:0,permission_overwrites:[]}),patch:async(_,o)=>{latest=o.body;}};
+  const picker=await navigate(rest,base,['Tickets','Transcript channel']);const before=config.logChannel;
+  await handleAdmin(rest,{...base,type:3,data:{custom_id:picker.components[0].components[0].custom_id,values:[logs]}});
+  assert.match(latest.content,/Not saved/);assert.equal(config.logChannel,before);
 });
 test('named AI edit keeps a blank key, rejects collisions and stale forms, and never exposes credentials',async()=>{
   const {listProfiles,changeProfile,profileByName}=await import('../src/ai-profiles.js');
@@ -149,9 +185,13 @@ test('named AI edit keeps a blank key, rejects collisions and stale forms, and n
   const file=await readFile(store.path,'utf8');assert.ok(!file.includes(saved));
 });
 test('editing by name opens a prefilled name field and an empty API key field',async()=>{
-  let modal;const rest={post:async(_,o)=>{if(o.body.type===9)modal=o.body.data;}};
-  await handleAdmin(rest,{type:2,id:'i',token:'fake',guild_id:config.guildId,channel_id:channel,member:{user:{id:owner}},data:{name:'support-admin',options:[{name:'ai-edit',options:[{name:'name',value:'Renamed key'}]}]}});
-  assert.equal(modal.components[0].component.value,'Renamed key');assert.ok(!('value' in modal.components[1].component));
+  let data;const rest={post:async(_,o)=>{data=o.body.data;}};
+  const base={id:'i',token:'fake',guild_id:config.guildId,channel_id:channel,member:{user:{id:owner}}};
+  const lookup=await navigate(rest,base,['AI','Keys','Edit']);
+  await handleAdmin(rest,{...base,type:5,data:{custom_id:lookup.custom_id,components:[{component:{custom_id:'name',value:'Renamed key'}}]}});
+  const editor=data.components[0].components[0].custom_id;
+  await handleAdmin(rest,{...base,type:3,data:{custom_id:editor}});
+  assert.equal(data.components[0].component.value,'Renamed key');assert.ok(!('value' in data.components[1].component));
 });
 test('deleting the active key stops AI and does not silently use another saved credential',async()=>{
   const {changeProfile,profileByName,listProfiles}=await import('../src/ai-profiles.js');

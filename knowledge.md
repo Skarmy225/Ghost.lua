@@ -8,4 +8,4 @@ These notes need the product owner's approval before AI assistance is enabled.
 - The optional account lookup shows account facts only. It cannot change keys, plans or HWIDs.
 - Ask customers to redact private data from screenshots and logs. AI assistance is optional and sends selected ticket content to the configured provider.
 
-Add verified policies and fixes using supportNotes in /support-admin, or edit this file and redeploy.
+Add verified policies and fixes using /admin > Support knowledge, or edit this file and redeploy.

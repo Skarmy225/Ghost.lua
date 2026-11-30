@@ -15,22 +15,23 @@ Private tickets with a form, up to three attachments, explicit AI and account-sh
 3. Attach a single-read/write persistent volume at `/data`, writable by UID/GID 1000. Run exactly one instance with no overlapping/rolling replicas. The application refuses a second writer to the same data directory. Separate disks cannot coordinate writers, so never run two copies against Discord.
 4. In the Discord developer portal enable Message Content Intent; leave Interactions Endpoint URL empty. Invite with `bot` and `applications.commands` scopes. Grant only Manage Channels, View Channels, Send Messages, Embed Links, Attach Files and Read Message History. Do not grant Administrator to the bot.
 5. Create a support staff role, ticket category and private ticket-log text channel. Explicitly deny View Channel to @everyone on the log channel and allow only staff, the bot and approved owners; administrators always bypass these restrictions. If the owner is not a server administrator, grant this owner access to the support commands in Server Settings > Integrations.
-6. Start with AI disabled. Run `/support-admin set` for `staffRole`, `ticketCategory`, and `logChannel`. These are Discord IDs, not names. Run `/support-admin status` to check setup.
+6. Run `/admin`, choose Tickets, and select the staff role, ticket category, and private transcript channel. Maintenance contains Status.
 7. Add a named DeepSeek key and verified support notes. Test with a private staff ticket before enabling AI. The first saved key enables AI automatically; confirm that customers understand what is shared before adding it.
-8. Run `/support-panel` in the customer-facing channel. Run the live acceptance checklist in `MIGRATION.md`.
+8. Run `/panel` in the customer-facing channel. Run the live acceptance checklist in `MIGRATION.md`.
 
 For a local test, run `node tools/bootstrap.mjs` to create a private `.env` with a random master key. Fill in the IDs/token privately, set `DATA_DIR=./data`, then `npm ci --ignore-scripts` and `npm run dev`. Do not run locally while the hosted bot is using the same Discord application.
 
 ## Discord commands
 
-- `/support-admin ai action:View`: lists saved DeepSeek key names; a private selector chooses the key the bot uses. Secret values are never shown.
-- `/support-admin ai action:Add`: opens a form with only a key name and API key. The first saved key is used automatically. Further keys can be selected through View.
-- `/support-admin ai action:Delete`: asks for a saved name, then requires an owner-bound confirmation. Deleting the active key stops AI until you select/add another.
-- `/support-admin ai-edit name:<saved name>`: opens an editable saved name and an empty replacement-key field. Blank key input keeps the current key. Names are case-insensitive and unique. Stale edit forms are rejected.
-- `/support-admin set`: staff role, ticket category, ticket logs, support notes, dashboard link and brand colour only. Advanced AI/database fields are hidden.
-- `/support-admin status`: active key name, support channels and open-ticket count.
-- `/support-admin audit`, `backup`, `recover`: existing owner controls remain.
-- `/support-panel`: posts the support panel, owner only.
+- `/admin`: private owner-only button dashboard. No slash subcommands.
+- Tickets: staff role, ticket category, transcript channel with native Discord pickers.
+- AI > Keys: View/select, Add, Edit by saved name, Delete with confirmation. DeepSeek only; secret values are never shown. Blank replacement key keeps the existing key.
+- AI > Settings: daily calls across the bot (UTC), attempts per ticket, and delay in seconds after the latest message. Failed calls count; changing keys does not reset limits.
+- Support knowledge: product facts and support instructions used by the AI.
+- Appearance: optional website link and panel colour.
+- Maintenance: status, audit, encrypted backup, ticket recovery in the current channel.
+- `/panel`: posts the customer support panel, owner only.
+- Panels expire after 15 minutes; AI key forms expire after 5 minutes. Reopen `/admin` when needed.
 
 DeepSeek is fixed for this deployment with a preset model and bounded usage defaults. A key name labels a saved credential; it is not an AI model name. AI assistance is optional per ticket. API keys travel through Discord's form submission and are stored encrypted; they are not prefilled, echoed, or placed in audit records. Users should not send secrets in ordinary messages.
 

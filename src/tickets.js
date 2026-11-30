@@ -66,7 +66,7 @@ const post = (id, children, accent = BLURPLE, mentions = {}) => rest.post(Routes
 
 export async function onInteraction(i) {
   const user = i.member?.user; if (!user || i.guild_id !== config.guildId) return;
-  if (i.type === 2 && i.data?.name === 'support-panel') {
+  if (i.type === 2 && i.data?.name === 'panel') {
     if (!isOwner(user.id)) return reply(i, notice('Owner only', 'Only the bot owner can post panels.'));
     await defer(i);
     await rest.post(Routes.channelMessages(i.channel?.id ?? i.channel_id), {body: {...supportPanel(), allowed_mentions: {parse: []}}});

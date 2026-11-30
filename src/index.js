@@ -33,10 +33,10 @@ client.once(GatewayDispatchEvents.Ready, async ({ data }) => {
   try {
     // Upsert only our commands: never bulk-delete unrelated commands from the application.
     for (const command of [adminCommand, {
-      name: 'support-panel', description: 'Post the support ticket panel', type: 1,
+      name: 'panel', description: 'Post the support ticket panel', type: 1,
       default_member_permissions: '0', contexts: [0],
     }]) await rest.post(Routes.applicationGuildCommands(config.appId, config.guildId), {body: command});
-    console.log("/support-panel is registered");
+    console.log("/admin and /panel are registered");
   } catch (e) {
     safeLog("[command-register]", e);
     return;
