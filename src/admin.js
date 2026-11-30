@@ -10,7 +10,6 @@ import {archiveRepo,archiveBranch} from './github-archive.js';
 export const adminCommand={name:'admin',description:'Open the bot management panel',type:1,default_member_permissions:'0',contexts:[0]};
 const forms=new Map();
 const spec={
-  adminChannel:['Admin panel channel','Where the persistent control panel lives.'],
   staffRole:['Moderator role','Support team role; applies to new tickets.'],
   ticketCategory:['Ticket category','Where new ticket channels are created.'],
   logChannel:['Transcript channel','Private text channel hidden from @everyone.'],
@@ -28,35 +27,32 @@ const btn=(label,action,style=2)=>({type:2,style,label,custom_id:`admin:${action
 const rows=buttons=>{const out=[];for(let i=0;i<buttons.length;i+=5)out.push({type:1,components:buttons.slice(i,i+5)});return out;};
 const mention=id=>id||'Not set';
 export function adminPanel(page='home',notice=''){
+ if(['tickets','ai'].includes(page))page='support';
  let title,description,buttons=[],fields=[],colour=0x5865f2;
  const go=(label,page,style=2)=>btn(label,`page:${page}`,style);
  if(page==='home'){
   title='Lithium control centre';description='Choose an area below. This panel stays here and updates as you use it. Only configured bot owners can use its controls.';
-  fields=[{name:'Bot',value:'General setup, appearance, backups and maintenance.',inline:true},{name:'Functions',value:'Tickets and AI, each with essential Setup and detailed Settings.',inline:true}];
+  fields=[{name:'Bot',value:'General setup, appearance, backups and maintenance.',inline:true},{name:'Functions',value:'Ticket support: ticket controls and its AI assistant in one function.',inline:true}];
   buttons=[go('Bot','bot',1),go('Functions','functions',3)];
  }else if(page==='bot'){
   title='Bot';description='Native bot options, separate from individual functions.';
   buttons=[go('Setup','botSetup',1),btn('Settings','group:botSettings',3),go('Maintenance','maintenance'),go('Back','home')];
  }else if(page==='botSetup'){
-  title='Bot / Setup';description='General bot setup, separate from tickets and AI.';fields=[{name:'Admin panel channel',value:mention(config.adminChannel)},{name:'Website',value:config.siteUrl||'Not set'}];buttons=[btn('Admin panel channel','pick:adminChannel',1),btn('Website link','group:botSetup',1),go('Back','bot')];
+  title='Bot / Setup';description='General bot setup, separate from tickets and AI.';fields=[{name:'Website',value:config.siteUrl||'Not set'}];buttons=[btn('Website link','group:botSetup',1),go('Back','bot')];
  }else if(page==='functions'){
   title='Functions';description='Choose a function. Setup contains essentials; Settings opens all of its tuning parameters together.';colour=0x2ecc71;
-  buttons=[go('Tickets','tickets',1),go('AI','ai',3),go('Back','home')];
- }else if(page==='tickets'){
-  title='Functions / Tickets';description='Private support tickets, opening form, staff takeover and GitHub transcripts.';
-  fields=[{name:'Essential setup',value:`Moderator role: ${mention(config.staffRole)}\nTicket category: ${mention(config.ticketCategory)}\nTranscript channel: ${mention(config.logChannel)}`},{name:'Ticket limits',value:`Open tickets: ${config.ticketMaxOpen}\nCooldown: ${config.ticketCooldownSeconds}s`}];
-  buttons=[go('Setup','ticketSetup',1),btn('Settings','group:ticketSettings',3),go('Back','functions')];
+  buttons=[go('Ticket support','support',1),go('Back','home')];
+ }else if(page==='support'){
+  title='Functions / Ticket support';description='Tickets and their AI assistant belong to the same support function. Setup contains essentials; Settings opens the detailed parameters together.';
+  fields=[{name:'Tickets',value:`Moderator role: ${mention(config.staffRole)}\nCategory: ${mention(config.ticketCategory)}\nLogs: ${mention(config.logChannel)}`,inline:true},{name:'AI assistant',value:`Key: ${config.activeAiName||'Not configured'}\n${config.aiDailyLimit} calls/day ? ${config.aiMaxReplies} replies/ticket`,inline:true}];
+  buttons=[go('Ticket setup','ticketSetup',1),btn('Ticket settings','group:ticketSettings',3),go('AI setup','keys',1),btn('AI settings','group:aiSettings',3),go('Back','functions')];
  }else if(page==='ticketSetup'){
   title='Tickets / Setup';description='Choose the moderator role and channels below. Existing tickets keep their original permissions.';
-  buttons=[btn('Moderator role','pick:staffRole',1),btn('Ticket category','pick:ticketCategory',1),btn('Transcript channel','pick:logChannel',1),go('Back','tickets')];
- }else if(page==='ai'){
-  title='Functions / AI';description='DeepSeek support. Setup manages named credentials; Settings contains reply limits, timing and support instructions.';colour=0x2ecc71;
-  fields=[{name:'Active key',value:config.activeAiName||'No key configured',inline:true},{name:'Usage controls',value:`${config.aiDailyLimit} calls/day · ${config.aiMaxReplies} replies/ticket\nReply delay: ${config.aiCooldownMs/1000}s`,inline:true}];
-  buttons=[go('Setup','keys',1),btn('Settings','group:aiSettings',3),go('Back','functions')];
+  buttons=[btn('Moderator role','pick:staffRole',1),btn('Ticket category','pick:ticketCategory',1),btn('Transcript channel','pick:logChannel',1),go('Back','support')];
  }else if(page==='keys'){
   title='AI / Setup';description='Named DeepSeek keys. Secret values are never displayed. Select a key to activate it, or use the buttons to add, edit or delete.';colour=0x2ecc71;
   fields=[{name:'Saved keys',value:listProfiles().map(p=>`${p.name}${p.active?' (active)':''}`).join('\n')||'None'}];
-  buttons=[btn('View / select','keys:view',1),btn('Add','keys:add',3),btn('Edit','keys:edit',1),btn('Delete','keys:delete',4),go('Back','ai')];
+  buttons=[btn('View / select','keys:view',1),btn('Add','keys:add',3),btn('Edit','keys:edit',1),btn('Delete','keys:delete',4),go('Back','support')];
  }else{
   title='Bot / Maintenance';description='Status, action history, encrypted recovery backup and ticket recovery.';
   fields=[{name:'Archive',value:`${archiveRepo}\nBranch: ${archiveBranch}`},{name:'Runtime',value:`Open tickets: ${Object.keys(store.data.tickets).length}\nAI: ${config.activeAiName||'No key'}`}];
@@ -93,7 +89,7 @@ async function validateDestination(rest,name,value){
   if(name==='logChannel'&&!channel.permission_overwrites?.some(p=>p.id===config.guildId&&(BigInt(p.deny)&1024n)))throw new Error('Transcript channel must be private.');
  }
 }
-const groupPage=group=>group.startsWith('bot')?'bot':group==='ticketSettings'?'tickets':'ai';
+const groupPage=group=>group.startsWith('bot')?'bot':'support';
 const valueFor=name=>name==='brandColor'?Number(config[name]).toString(16).padStart(6,'0'):name==='aiCooldownMs'?String(config[name]/1000):String(config[name]??'');
 const parse=(name,value)=>name==='brandColor'?(/^#?[0-9a-f]{6}$/i.test(value)?String(parseInt(value.replace('#',''),16)):'invalid'):name==='aiCooldownMs'?(/^\d+(\.\d+)?$/.test(value)?String(Number(value)*1000):'invalid'):value;
 export async function ensureAdminPanel(rest,channel){
@@ -106,7 +102,7 @@ export async function ensureAdminPanel(rest,channel){
 }
 async function openCommand(rest,i){
  await rest.post(Routes.interactionCallback(i.id,i.token),{body:{type:5,data:{flags:64}}});
- const channel=config.adminChannel||i.channel?.id||i.channel_id;
+ const channel=i.channel?.id??i.channel_id;
  await ensureAdminPanel(rest,channel);
  await rest.delete(Routes.webhookMessage(config.appId,i.token));
 }
@@ -120,15 +116,15 @@ export async function handleAdmin(rest,i){
  if(action==='group'&&i.type===3&&groups[name]){
   await modal(rest,i,{action:'group',group:name},name==='aiSettings'?'AI settings':name==='ticketSettings'?'Ticket settings':name==='botSetup'?'Bot setup':'Bot settings',groups[name].map(n=>input(n,spec[n][0],valueFor(n),false,!['siteUrl','supportNotes'].includes(n),spec[n][1])));return true;
  }
- if(action==='pick'&&i.type===3&&['adminChannel','staffRole','ticketCategory','logChannel'].includes(name)){
-  const data=adminPanel(name==='adminChannel'?'botSetup':'ticketSetup');data.embeds[0].description=spec[name][1];
+ if(action==='pick'&&i.type===3&&['staffRole','ticketCategory','logChannel'].includes(name)){
+  const data=adminPanel('ticketSetup');data.embeds[0].description=spec[name][1];
   data.components.unshift({type:1,components:[{type:name==='staffRole'?6:8,custom_id:`admin:destination:${name}`,placeholder:spec[name][0],min_values:1,max_values:1,...(name==='staffRole'?{}:{channel_types:[name==='ticketCategory'?4:0]})}]});
   await rest.post(Routes.interactionCallback(i.id,i.token),{body:{type:7,data}});return true;
  }
- if(action==='destination'&&i.type===3&&['adminChannel','staffRole','ticketCategory','logChannel'].includes(name)){
+ if(action==='destination'&&i.type===3&&['staffRole','ticketCategory','logChannel'].includes(name)){
   await rest.post(Routes.interactionCallback(i.id,i.token),{body:{type:6}});let notice;
   try{const value=i.data.values?.[0]??'';await validateDestination(rest,name,value);await updateSetting(i.member.user.id,name,value);notice=`${spec[name][0]} saved.`;}catch(e){safeLog('[admin-destination]',e);notice='Not saved. Check the selection and channel privacy.';}
-  await complete(rest,i,{channel:i.channel?.id??i.channel_id,message:i.message?.id},name==='adminChannel'?'botSetup':'ticketSetup',notice);if(name==='adminChannel'&&notice.endsWith('saved.'))await ensureAdminPanel(rest,config.adminChannel);return true;
+  await complete(rest,i,{channel:i.channel?.id??i.channel_id,message:i.message?.id},'ticketSetup',notice);return true;
  }
  if(action==='keys'&&i.type===3){
   if(name==='view'){

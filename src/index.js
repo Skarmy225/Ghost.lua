@@ -8,7 +8,7 @@ import { config } from "./config.js";
 import { initTickets, setBotUser, rememberChannel, forgetChannel, onInteraction, onMessage, stopTickets } from "./tickets.js";
 
 import { initSettings, store } from './settings.js';
-import { handleAdmin, adminCommand, ensureAdminPanel } from './admin.js';
+import { handleAdmin, adminCommand } from './admin.js';
 import { safeLog } from './security.js';
 await initSettings();
 let shuttingDown = false;
@@ -36,7 +36,6 @@ client.once(GatewayDispatchEvents.Ready, async ({ data }) => {
       name: 'panel', description: 'Post the support ticket panel', type: 1,
       default_member_permissions: '0', contexts: [0],
     }]) await rest.post(Routes.applicationGuildCommands(config.appId, config.guildId), {body: command});
-    await ensureAdminPanel(rest,config.adminChannel);
     console.log("/admin and /panel are registered");
   } catch (e) {
     safeLog("[command-register]", e);

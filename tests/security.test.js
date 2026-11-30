@@ -61,7 +61,7 @@ test('AI add form is private, owner bound, single use and never echoes a key',as
   const {listProfiles}=await import('../src/ai-profiles.js');let modal;const responses=[];
   const rest={post:async(_,o)=>{responses.push(o.body);if(o.body.type===9)modal=o.body.data;},patch:async(_,o)=>responses.push(o.body)};
   const base={guild_id:config.guildId,id:'i',token:'fake',channel_id:channel,member:{user:{id:owner}}};
-  await navigate(rest,base,['Functions','AI','Setup','Add']);
+  await navigate(rest,base,['Functions','Ticket support','AI setup','Add']);
   assert.ok(modal);assert.equal(modal.components.length,2);assert.ok(!('value' in modal.components[1].component));
   const key='sk-test-secret-value-00000001';
   const submit={...base,type:5,message:{id:'admin-message'},data:{custom_id:modal.custom_id,components:[{component:{custom_id:'name',value:'Main key'}},{component:{custom_id:'key',value:key}}]}};
@@ -166,14 +166,16 @@ test('persistent admin starts with two coloured controls, uses static navigation
   const {adminCommand,adminPanel}=await import('../src/admin.js');assert.equal(adminCommand.name,'admin');assert.ok(!adminCommand.options);
   const home=adminPanel();assert.deepEqual(home.components[0].components.map(b=>b.label),['Bot','Functions']);assert.deepEqual(home.components[0].components.map(b=>b.style),[1,3]);assert.ok(!home.flags);
   const base={id:'i',token:'fake',guild_id:config.guildId,channel_id:channel,member:{user:{id:owner}}},rest={post:async()=>{}};
-  const setup=await navigate(rest,base,['Functions','AI','Setup']);assert.deepEqual(setup.components[0].components.map(b=>b.label),['View / select','Add','Edit','Delete','Back']);
-  const limits=await navigate(rest,base,['Functions','AI','Settings']);assert.equal(limits.components.length,4);assert.deepEqual(limits.components.map(c=>c.component.custom_id),['aiDailyLimit','aiMaxReplies','aiCooldownMs','supportNotes']);
-  const role=await navigate(rest,base,['Functions','Tickets','Setup','Moderator role']);assert.equal(role.components[0].components[0].type,6);
+  const functions=await navigate(rest,base,['Functions']);assert.deepEqual(functions.components[0].components.map(b=>b.label),['Ticket support','Back']);
+  const support=await navigate(rest,base,['Functions','Ticket support']);assert.deepEqual(support.components[0].components.map(b=>b.label),['Ticket setup','Ticket settings','AI setup','AI settings','Back']);
+  const setup=await navigate(rest,base,['Functions','Ticket support','AI setup']);assert.deepEqual(setup.components[0].components.map(b=>b.label),['View / select','Add','Edit','Delete','Back']);
+  const limits=await navigate(rest,base,['Functions','Ticket support','AI settings']);assert.equal(limits.components.length,4);assert.deepEqual(limits.components.map(c=>c.component.custom_id),['aiDailyLimit','aiMaxReplies','aiCooldownMs','supportNotes']);
+  const role=await navigate(rest,base,['Functions','Ticket support','Ticket setup','Moderator role']);assert.equal(role.components[0].components[0].type,6);
 });
 test('settings forms bind owner and channel, convert seconds, reject bounds and replay',async()=>{
  const base={id:'i',token:'fake',guild_id:config.guildId,channel_id:channel,member:{user:{id:owner}}};
  let latest;const rest={post:async(_,o)=>{latest=o.body.data;},patch:async(_,o)=>{latest=o.body;}};
- const form=await navigate(rest,base,['Functions','AI','Settings']);
+ const form=await navigate(rest,base,['Functions','Ticket support','AI settings']);
  const components=Object.entries({aiDailyLimit:'100',aiMaxReplies:'20',aiCooldownMs:'4.5',supportNotes:'Support notes'}).map(([custom_id,value])=>({component:{custom_id,value}}));
  const submit={...base,type:5,message:{id:'admin-message'},data:{custom_id:form.custom_id,components}};
  const before=config.aiCooldownMs;
@@ -189,7 +191,7 @@ test('public navigation denies non-owners including forged component IDs',async(
 test('transcript picker rejects public channels before storing',async()=>{
  const base={id:'i',token:'fake',guild_id:config.guildId,channel_id:channel,member:{user:{id:owner}}};let latest;
  const rest={post:async()=>{},get:async()=>({guild_id:config.guildId,type:0,permission_overwrites:[]}),patch:async(_,o)=>{latest=o.body;}};
- const picker=await navigate(rest,base,['Functions','Tickets','Setup','Transcript channel']),before=config.logChannel;
+ const picker=await navigate(rest,base,['Functions','Ticket support','Ticket setup','Transcript channel']),before=config.logChannel;
  await handleAdmin(rest,{...base,type:3,message:{id:'admin-message'},data:{custom_id:picker.components[0].components[0].custom_id,values:[logs]}});
  assert.match(JSON.stringify(latest),/Not saved/);assert.equal(config.logChannel,before);
 });
@@ -207,7 +209,7 @@ test('named AI edit keeps a blank key, rejects collisions and stale forms, and n
 test('editing by name opens a prefilled name field and an empty API key field',async()=>{
   let data;const rest={post:async(_,o)=>{data=o.body.data;},patch:async(_,o)=>{data=o.body;}};
   const base={id:'i',token:'fake',guild_id:config.guildId,channel_id:channel,member:{user:{id:owner}}};
-  const lookup=await navigate(rest,base,['Functions','AI','Setup','Edit']);
+  const lookup=await navigate(rest,base,['Functions','Ticket support','AI setup','Edit']);
   await handleAdmin(rest,{...base,type:5,data:{custom_id:lookup.custom_id,components:[{component:{custom_id:'name',value:'Renamed key'}}]}});
   const editor=data.components[0].components[0].custom_id;
   await handleAdmin(rest,{...base,message:{id:'admin-message'},type:3,data:{custom_id:editor}});
