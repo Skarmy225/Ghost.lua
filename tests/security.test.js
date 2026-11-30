@@ -230,16 +230,16 @@ test('deleted profiles cannot be resurrected from legacy credentials during star
 });
 
 test('GitHub archive logs exactly four lines with usernames, random reference and exact file link',async()=>{
- let posted,published,seen=false;const id='0123456789abcdef';
+ let posted,published,snapshot,seen=false;const id='0123456789abcdef';
  const rest={get:async(route)=>{
   if(route===`/channels/${logs}`)return {guild_id:config.guildId,type:0,permission_overwrites:[{id:config.guildId,deny:'1024',allow:'0'}]};
   if(route===`/channels/${channel}`)return {permission_overwrites:[{id:config.appId,allow:'65536',deny:'0'}]};
   if(route.startsWith('/users/'))return {username:route.endsWith(owner)?'Closer':'Customer',global_name:route.endsWith(owner)?'Team member':'Display name',discriminator:'0'};
   if(seen)return [];seen=true;return [{id:'newer',content:'Second',author:{username:'Customer'}},{id:'older',content:'First',author:{username:'Customer'}}];
  },post:async(_,o)=>{posted=o.body;}};
- await archiveTranscript(rest,channel,customer,owner,{ticketId:id},async(ref,content)=>{assert.equal(ref,id);published=content;return `https://github.com/Skarmy225/Ghost.lua/blob/lithium-transcripts/ticket-${ref}.txt`;});
+ await archiveTranscript(rest,channel,customer,owner,{ticketId:id},async(ref,content,record)=>{assert.equal(ref,id);published=content;snapshot=record;return `https://github.com/Skarmy225/Ghost.lua/blob/lithium-transcripts/ticket-${ref}.txt`;});
  assert.equal(posted.content.split('\n').length,4);assert.match(posted.content,/owner: Display name \(@Customer\)/);assert.match(posted.content,/closed by: Team member \(@Closer\)/);assert.ok(!posted.content.includes(owner));assert.ok(!posted.content.includes(customer));assert.ok(published.indexOf('First')<published.indexOf('Second'));
- assert.deepEqual(posted.allowed_mentions,{parse:[]});assert.ok(!posted.attachments);
+ assert.deepEqual(posted.allowed_mentions,{parse:[]});assert.ok(!posted.attachments);assert.equal(snapshot.guildId,config.guildId);assert.deepEqual(snapshot.messages.map(m=>m.content),['First','Second']);assert.match(posted.components[0].components[0].custom_id,/^transcript:view:/);
 });
 test('Other requires a description before any channel is created',async()=>{
  let created=false;const responses=[];tickets.initTickets({post:async(route,o)=>{responses.push(o.body);if(route===`/guilds/${config.guildId}/channels`)created=true;},patch:async(_,o)=>responses.push(o.body)});
@@ -264,4 +264,50 @@ test('setup dashboard displays all selections, readiness and channel privacy fai
  const ready=await ticketSetupPanel(fake);assert.equal(ready.embeds[0].color,0x2ecc71);assert.equal(ready.components.length,4);assert.deepEqual(ready.components.slice(0,3).map(r=>r.components[0].default_values[0].id),[staff,category,logs]);assert.ok(ready.embeds[0].fields.every(f=>f.value.startsWith('Ready')));
  privateLogs=false;const invalid=await ticketSetupPanel(fake);assert.equal(invalid.embeds[0].color,0xf1c40f);assert.match(invalid.embeds[0].fields[2].value,/Invalid.*everyone/);assert.ok(!invalid.components[2].components[0].default_values);
  const perms=channelPermissions([{id:config.guildId,permissions:'3072'},{id:'assigned',permissions:'0'}],{roles:['assigned']},{permission_overwrites:[{id:config.guildId,type:0,deny:'2048',allow:'0'},{id:'assigned',type:0,allow:'2048',deny:'0'},{id:config.appId,type:1,deny:'1024',allow:'0'}]});assert.equal(perms,2048n);
+});
+
+test('transcript replay preserves identities/order, is private and read-only, reuses views and closes safely',async()=>{
+ const {handleTranscriptView,replayBodies}=await import('../src/transcript-view.js');const {transcriptButtonId}=await import('../src/transcripts.js');
+ const ref='1234567890abcdef',view='910000000000000001';let created=0,deletedChannel=false,postedTopic;const replay=[];
+ store.data.transcriptViews={};
+ const rest={get:async()=>({id:view,guild_id:config.guildId,topic:postedTopic}),post:async(route,o)=>{
+  if(route===`/guilds/${config.guildId}/channels`){created++;postedTopic=o.body.topic;assert.deepEqual(o.body.permission_overwrites.map(p=>p.id),[config.guildId,owner,config.appId]);assert.equal(o.body.permission_overwrites[1].deny,'2048');return {id:view};}
+  if(route===`/channels/${view}/webhooks`)return {id:'webhook',token:'fake-webhook-secret'};
+  if(route==='/webhooks/webhook/fake-webhook-secret'){replay.push(o.body);return {id:'replay-message'};}
+  return {id:'replay-header'};
+ },patch:async()=>{},delete:async(route)=>{if(route===`/channels/${view}`)deletedChannel=true;}};
+ const base={type:3,id:'i',token:'fake',guild_id:config.guildId,channel_id:logs,member:{user:{id:owner}},data:{custom_id:transcriptButtonId(ref)}};
+ const load=async()=>({version:1,ticketId:ref,guildId:config.guildId,messages:[{timestamp:'2026-11-30T12:00:00Z',author:{name:'Customer (@customer)',avatar:'https://cdn.discordapp.com/avatars/1/a.png'},content:'Hello <@1234>'},{timestamp:'2026-11-30T12:01:00Z',author:{name:'Lithium'},content:'How can I help?'}]});
+ await handleTranscriptView(rest,base,load);assert.equal(created,1);assert.deepEqual(replay.map(m=>m.username),['Customer (@customer)','Lithium']);assert.equal(replay[0].content,'Hello <@1234>');assert.deepEqual(replay[0].allowed_mentions.parse,[]);assert.match(replay[0].embeds[0].footer.text,/12:00/);
+ await handleTranscriptView(rest,base,load);assert.equal(created,1);
+ await handleTranscriptView(rest,{...base,channel_id:view,data:{custom_id:'transcript:close'}},load);assert.equal(deletedChannel,true);assert.ok(!store.data.transcriptViews[view]);
+ const parts=replayBodies({author:{name:'A'},content:'x'.repeat(4000)});assert.equal(parts.length,3);assert.equal(parts.map(p=>p.content).join(''),'x'.repeat(4000));
+});
+test('replay rejects non-staff and forged transcript buttons before any channel or archive access',async()=>{
+ const {handleTranscriptView}=await import('../src/transcript-view.js');let loaded=false,created=false,last;
+ const rest={post:async(route,o)=>{last=o.body;if(route===`/guilds/${config.guildId}/channels`)created=true;}};
+ const base={type:3,id:'i',token:'fake',guild_id:config.guildId,channel_id:logs,member:{user:{id:customer}},data:{custom_id:'transcript:view:1234567890abcdef:forged'}};
+ await handleTranscriptView(rest,base,async()=>{loaded=true;});assert.match(last.data.content,/Only/);
+ await handleTranscriptView(rest,{...base,member:{user:{id:owner}}},async()=>{loaded=true;});assert.match(last.data.content,/invalid/);assert.equal(created,false);assert.equal(loaded,false);
+});
+test('legacy text transcripts can be replayed with original names and times without claiming saved avatars',async()=>{
+ const {legacySnapshot}=await import('../src/github-archive.js');const snap=legacySnapshot('Ticket: abc\n\n[2026-11-30T12:00:00Z] Alice\nHello\n\n[2026-11-30T12:01:00Z] Lithium\nHi\n','1234567890abcdef');
+ assert.equal(snap.legacy,true);assert.deepEqual(snap.messages.map(m=>m.author.name),['Alice','Lithium']);assert.equal(snap.messages[0].content,'Hello');
+});
+test('profile image upload is owner bound, single-use and selects the correct server API',async()=>{
+ const {handleProfile,imageData}=await import('../src/profile-ui.js');assert.throws(()=>imageData(Buffer.from('<svg></svg>')));
+ let modal,changes=0,last;const base={type:3,id:'i',token:'fake',guild_id:config.guildId,channel_id:channel,message:{id:'admin-message'},member:{user:{id:owner}},data:{custom_id:'profile:server-avatar'}};
+ const rest={get:async()=>({}),post:async(_,o)=>{last=o.body;if(o.body.type===9)modal=o.body.data;},patch:async(route,o)=>{if(route===`/guilds/${config.guildId}/members/@me`){changes++;assert.deepEqual(Object.keys(o.body),['avatar']);assert.match(o.body.avatar,/^data:image\/png;base64,/);}}};
+ await handleProfile(rest,{...base,member:{user:{id:customer}}});assert.match(last.data.content,/Only/);
+ await handleProfile(rest,base);assert.equal(changes,0);
+ const submit={...base,type:5,data:{custom_id:modal.custom_id,components:[{component:{custom_id:'image',values:['file']}}],resolved:{attachments:{file:{filename:'test.png',size:8,url:'https://cdn.discordapp.com/attachments/1/2/test.png'}}}}};
+ const original=globalThis.fetch;globalThis.fetch=async()=>new Response(Buffer.from([137,80,78,71,13,10,26,10]));
+ try{await handleProfile(rest,submit);assert.equal(changes,1);await handleProfile(rest,submit);assert.match(last.data.content,/expired/);assert.equal(changes,1);}finally{globalThis.fetch=original;}
+});
+
+test('AI request separates authentication from prompt and has no bot or GitHub credentials',async()=>{
+ const original=globalThis.fetch;let packet,headers;
+ config.aiKey='sk-provider-secret-value-123456';config.aiProvider='deepseek';config.aiBase='https://api.deepseek.com';config.aiModel='deepseek-flash';
+ globalThis.fetch=async(url,o)=>{assert.equal(url,'https://api.deepseek.com/chat/completions');packet=JSON.parse(o.body);headers=o.headers;return new Response(JSON.stringify({choices:[{message:{content:'What error is on screen?'}}]}));};
+ try{await askAI([{role:'user',content:'App will not open.'}],null);assert.equal(headers.Authorization,'Bearer '+config.aiKey);assert.ok(!JSON.stringify(packet).includes(config.aiKey));assert.ok(!JSON.stringify(packet).includes(config.token));assert.ok(!('tools' in packet));assert.equal(packet.max_tokens,250);assert.equal(packet.messages[0].role,'system');assert.match(packet.messages[0].content,/one most relevant question/);assert.match(packet.messages[0].content,/can't see this customer's account/);}finally{globalThis.fetch=original;}
 });

@@ -10,6 +10,7 @@ import { initTickets, setBotUser, rememberChannel, forgetChannel, onInteraction,
 import { initSettings, store } from './settings.js';
 import { handleAdmin, adminCommand } from './admin.js';
 import { safeLog } from './security.js';
+import {handleTranscriptView,rememberTranscriptView,forgetTranscriptView,startTranscriptCleanup,stopTranscriptViews} from './transcript-view.js';
 await initSettings();
 let shuttingDown = false;
 const operations = new Set();
@@ -42,21 +43,22 @@ client.once(GatewayDispatchEvents.Ready, async ({ data }) => {
     return;
   }
   ready = true;
+  startTranscriptCleanup(rest);
 });
 
 // Keep a cache of ticket channels (their topic holds the ticket's owner and AI state).
 client.on(GatewayDispatchEvents.GuildCreate, ({ data }) => {
   if (data.id !== config.guildId) return;
-  for (const ch of data.channels ?? []) rememberChannel(ch);
+  for (const ch of data.channels ?? []) {rememberChannel(ch);rememberTranscriptView(ch);}
   console.log(`Watching ${data.name}`);
 });
-client.on(GatewayDispatchEvents.ChannelCreate, ({ data }) => rememberChannel(data));
-client.on(GatewayDispatchEvents.ChannelUpdate, ({ data }) => rememberChannel(data));
-client.on(GatewayDispatchEvents.ChannelDelete, ({ data }) => forgetChannel(data.id));
+client.on(GatewayDispatchEvents.ChannelCreate, ({ data }) => {rememberChannel(data);rememberTranscriptView(data);});
+client.on(GatewayDispatchEvents.ChannelUpdate, ({ data }) => {rememberChannel(data);rememberTranscriptView(data);});
+client.on(GatewayDispatchEvents.ChannelDelete, ({ data }) => {forgetChannel(data.id);forgetTranscriptView(data.id);});
 
 client.on(GatewayDispatchEvents.InteractionCreate, ({ data }) => {
   if (shuttingDown || data.guild_id !== config.guildId) return;
-  track((async () => {if (!await handleAdmin(rest, data)) await onInteraction(data);})());
+  track((async () => {if(!await handleAdmin(rest,data)&&!await handleTranscriptView(rest,data))await onInteraction(data);})());
 });
 client.on(GatewayDispatchEvents.MessageCreate, ({ data }) => {
   if (data.guild_id !== config.guildId) return;
@@ -75,7 +77,7 @@ if (config.port) {
 
 process.on('unhandledRejection', e => {safeLog('[unhandled]', e); shutdown(1);});
 async function shutdown(code = 0) {
-  if (shuttingDown) return; shuttingDown = true; ready = false; const answers = stopTickets();
+  if (shuttingDown) return; shuttingDown = true; ready = false; stopTranscriptViews(); const answers = stopTickets();
   // Let in-flight bounded requests finish before releasing the single-writer lease.
   setTimeout(() => process.exit(code), 28000).unref();
   await gateway.destroy().catch(() => {});

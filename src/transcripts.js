@@ -1,9 +1,10 @@
 import { Routes } from '@discordjs/core';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, createHmac } from 'node:crypto';
 import { config } from './config.js';
 import { textsOf } from './ui.js';
 import { redact } from './security.js';
 import { publishTranscript } from './github-archive.js';
+import {store} from './settings.js';
 
 export async function* messagePages(rest, channel) {
   let before;
@@ -29,16 +30,31 @@ export async function archiveTranscript(rest,channel,owner,actor,metadata={},pub
   const ticketId=metadata.ticketId||randomBytes(8).toString('hex');
   const lookup=async(id,saved)=>{try{const user=await rest.get(Routes.user(id));if(!user?.username)throw new Error('Missing username');return nameOf(user);}catch{if(saved)return clean(saved);throw new Error('Cannot resolve ticket username');}};
   const ownerName=await lookup(owner,metadata.ownerName),actorName=await lookup(actor,metadata.actorName);
-  const lines=[];let total=0;
+  const lines=[],messages=[];let total=0;
   for await(const page of messagePages(rest,channel))for(const m of page){
-    const line=redact(`[${m.timestamp||''}] ${nameOf(m.author)}\n${[m.content,...textsOf(m.components),...(m.attachments||[]).map(a=>`[attachment link; may expire] ${a.filename}: ${a.url}`)].filter(Boolean).join('\n')}\n\n`);
+    const line=redact(`[${m.timestamp||''}] ${nameOf(m.author)}\n${[m.content,...textsOf(m.components),...(m.embeds||[]).flatMap(e=>[e.title,e.description,...(e.fields||[]).map(f=>`${f.name}: ${f.value}`),e.footer?.text]),...(m.attachments||[]).map(a=>`[attachment link; may expire] ${a.filename}: ${a.url}`)].filter(Boolean).join('\n')}\n\n`);
     total+=Buffer.byteLength(line);if(total>64_000_000)throw new Error('Transcript exceeds 64 MB; ticket retained');
-    lines.push(line);
+    lines.push(line);messages.push(snapshotMessage(m));
+    if(messages.length>10000)throw new Error('Too many messages for a replay; ticket retained');
   }
   if(!lines.length)throw new Error('Empty history: refusing to delete');
   const content=`Ticket: ${ticketId}\nOwner: ${ownerName}\nClosed by: ${actorName}\nOldest messages first. Attachment links may expire.\n\n${lines.reverse().join('')}`;
-  const url=await publish(ticketId,content);
+  const snapshot={version:1,ticketId,guildId:config.guildId,channelName:source.name||'ticket',ownerName,actorName,closedAt:new Date().toISOString(),messages:messages.reverse()};
+  if(Buffer.byteLength(JSON.stringify(snapshot))>64_000_000)throw new Error('Replay archive exceeds 64 MB; ticket retained');
+  const url=await publish(ticketId,content,snapshot);
   if(!/^https:\/\/github\.com\/Skarmy225\/Ghost\.lua\/blob\/lithium-transcripts\/ticket-[a-f0-9]{16}\.txt$/.test(url))throw new Error('Invalid archive link');
-  await rest.post(Routes.channelMessages(config.logChannel),{body:{content:`ticket: ${ticketId}\nowner: ${clean(ownerName)}\nclosed by: ${clean(actorName)}\ndownload: ${url}`,allowed_mentions:{parse:[]}}});
+  await rest.post(Routes.channelMessages(config.logChannel),{body:{content:`ticket: ${ticketId}\nowner: ${clean(ownerName)}\nclosed by: ${clean(actorName)}\ndownload: ${url}`,components:[{type:1,components:[{type:2,style:1,label:'View transcript',custom_id:transcriptButtonId(ticketId)}]}],allowed_mentions:{parse:[]}}});
   return {ticketId,url};
+}
+
+export function transcriptButtonId(ticketId){
+ const signature=createHmac('sha256',store.key).update(`${config.guildId}:transcript:${ticketId}`).digest('base64url').slice(0,22);
+ return `transcript:view:${ticketId}:${signature}`;
+}
+function snapshotMessage(m){
+ const author=m.author||{};
+ const avatar=author.id&&/^[a-f0-9_]+$/i.test(author.avatar||'')?`https://cdn.discordapp.com/avatars/${author.id}/${author.avatar}.png?size=128`:null;
+ return {id:String(m.id),timestamp:m.timestamp||null,editedTimestamp:m.edited_timestamp||null,author:{name:nameOf(author),avatar,bot:!!author.bot},content:redact(m.content||''),
+  componentText:textsOf(m.components).map(redact),embeds:(m.embeds||[]).map(e=>({title:redact(e.title||''),description:redact(e.description||''),color:e.color,fields:(e.fields||[]).map(f=>({name:redact(f.name),value:redact(f.value),inline:!!f.inline})),image:e.image?.url||null,thumbnail:e.thumbnail?.url||null,footer:redact(e.footer?.text||'')})),
+  attachments:(m.attachments||[]).map(a=>({name:String(a.filename||'file'),url:a.url,size:a.size,contentType:a.content_type})),replyTo:m.message_reference?.message_id||null};
 }

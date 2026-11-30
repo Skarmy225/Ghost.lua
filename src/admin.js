@@ -6,6 +6,7 @@ import {store,isOwner,updateSetting,validateSetting} from './settings.js';
 import {listProfiles,profileByName,changeProfile} from './ai-profiles.js';
 import {recoverTicket} from './tickets.js';
 import {safeLog} from './security.js';
+import {handleProfile} from './profile-ui.js';
 import {ticketSetupPanel} from './setup-ui.js';
 import {archiveRepo,archiveBranch} from './github-archive.js';
 export const adminCommand={name:'admin',description:'Open the bot management panel',type:1,default_member_permissions:'0',contexts:[0]};
@@ -37,7 +38,7 @@ export function adminPanel(page='home',notice=''){
   buttons=[go('Bot','bot',1),go('Functions','functions',3)];
  }else if(page==='bot'){
   title='Bot';description='Native bot options, separate from individual functions.';
-  buttons=[go('Setup','botSetup',1),btn('Settings','group:botSettings',3),go('Maintenance','maintenance'),go('Back','home')];
+  buttons=[go('Setup','botSetup',1),btn('Settings','group:botSettings',3),{type:2,style:1,label:'Avatar and banner',custom_id:'profile:home'},go('Maintenance','maintenance'),go('Back','home')];
  }else if(page==='botSetup'){
   title='Bot / Setup';description='General bot setup, separate from tickets and AI.';fields=[{name:'Website',value:config.siteUrl||'Not set'}];buttons=[btn('Website link','group:botSetup',1),go('Back','bot')];
  }else if(page==='functions'){
@@ -111,6 +112,7 @@ async function openCommand(rest,i){
  await rest.delete(Routes.webhookMessage(config.appId,i.token));
 }
 export async function handleAdmin(rest,i){
+ if(await handleProfile(rest,i))return true;
  const command=i.type===2&&i.data?.name==='admin';
  if(!command&&!([3,5].includes(i.type)&&i.data?.custom_id?.startsWith('admin:')))return false;
  if(i.guild_id!==config.guildId||!isOwner(i.member?.user?.id)){await reply(rest,i,'Only the configured bot owner can use these controls.');return true;}
