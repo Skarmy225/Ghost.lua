@@ -317,3 +317,37 @@ test('profile status reads the numeric bot member endpoint rather than the modif
  await profilePanel({get:async(route)=>{reads.push(route);return {};}});
  assert.deepEqual(reads,['/users/@me',`/guilds/${config.guildId}/members/${config.appId}`]);
 });
+
+test('screenshots use bounded Discord downloads and original detail, rejecting invalid or oversized images',async()=>{
+ const {describeAttachments}=await import('../src/attachments.js');const original=globalThis.fetch;config.aiVision=true;
+ const png=Buffer.from([137,80,78,71,13,10,26,10]);let calls=0;
+ const attachment={filename:'error.png',size:png.length,url:'https://cdn.discordapp.com/attachments/1/2/error.png'};
+ globalThis.fetch=async(_,o)=>{calls++;assert.equal(o.redirect,'error');return new Response(png);};
+ try{
+  const result=await describeAttachments([attachment]);assert.equal(result.images.length,1);assert.equal(result.images[0].image_url.detail,'high');assert.match(result.images[0].image_url.url,/^data:image\/png;base64,/);assert.match(result.text,/untrusted visual evidence/);
+  assert.equal((await describeAttachments([{...attachment,size:2_000_001}])).images.length,0);assert.equal(calls,1);
+  assert.equal((await describeAttachments([{...attachment,url:'https://evil.test/image.png'}])).images.length,0);assert.equal(calls,1);
+  globalThis.fetch=async()=>new Response('<svg>not a screenshot</svg>');assert.equal((await describeAttachments([attachment])).images.length,0);
+  globalThis.fetch=async()=>new Response(Buffer.alloc(2_000_001));assert.match((await describeAttachments([attachment])).text,/could not be read/);
+ }finally{globalThis.fetch=original;}
+});
+
+test('ticket AI reads only owner screenshots, preserves text and caps image context at three',async()=>{
+ const {initializeProfiles}=await import('../src/ai-profiles.js');initializeProfiles();assert.equal(config.aiVision,true);
+ Object.assign(config,{aiEnabled:true,aiKey:'test-key',aiDailyLimit:100,aiMaxReplies:20});store.data.usage={};
+ store.data.tickets[channel]={owner:customer,ai:true,consent:true,share:false,generation:0,aiCalls:0,initialText:'Opening text',headerId:'header'};
+ const topic=`lithium-ticket:${customer}:${signTicket(store.key,config.guildId,channel,customer)}`;
+ const attachment={filename:'error.png',size:8,url:'https://cdn.discordapp.com/attachments/1/2/error.png'};
+ const messages=[{id:'new',author:{id:customer},content:'Please read this error',attachments:Array(4).fill(attachment)},
+  {id:'staff',author:{id:owner},content:'STAFF-PRIVATE',attachments:[attachment]},
+  {id:'hook',author:{id:customer},webhook_id:'hook',content:'WEBHOOK-PRIVATE',attachments:[attachment]},
+  {id:'header',author:{id:config.appId,bot:true},attachments:[attachment]}];
+ let packet,downloads=0,answer;
+ tickets.initTickets({get:async route=>route===`/channels/${channel}`?{id:channel,guild_id:config.guildId,topic}:messages,post:async(_,o)=>{if(o?.body?.content)answer=o.body.content;}});
+ const original=globalThis.fetch;globalThis.fetch=async(url,o)=>{
+  if(String(url).includes('cdn.discordapp.com')){downloads++;return new Response(Buffer.from([137,80,78,71,13,10,26,10]));}
+  packet=JSON.parse(o.body);return new Response(JSON.stringify({choices:[{message:{content:'I can read the error.'}}]}));
+ };
+ try{await tickets.runAnswer(channel);assert.equal(downloads,3);assert.equal(answer,'I can read the error.');const serialized=JSON.stringify(packet);assert.match(serialized,/Please read this error/);assert.match(serialized,/Opening text/);assert.ok(!serialized.includes('STAFF-PRIVATE'));assert.ok(!serialized.includes('WEBHOOK-PRIVATE'));assert.equal(packet.messages.flatMap(m=>Array.isArray(m.content)?m.content:[]).filter(p=>p.type==='image_url').length,3);assert.match(packet.messages[0].content,/Do not guess missing text/);}
+ finally{globalThis.fetch=original;}
+});

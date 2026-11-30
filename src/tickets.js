@@ -180,7 +180,7 @@ async function conversation(id, t) {
   const recent = []; let budget = 18000, attachmentBudget = 3;
   for (const m of msgs.filter(m => m.id !== t.headerId).slice(0,20)) {
     if (budget <= 0) break;
-    if (m.author?.id === t.owner) {
+    if (m.author?.id === t.owner && !m.author.bot && !m.webhook_id) {
       const desc = attachmentBudget ? await describeAttachments((m.attachments || []).slice(0,attachmentBudget)) : {text:'',images:[]};
       attachmentBudget -= Math.min(attachmentBudget, m.attachments?.length || 0);
       const content = redact((m.content || '') + desc.text).slice(0,Math.min(budget,6000)); budget -= content.length;
@@ -192,11 +192,6 @@ async function conversation(id, t) {
     }
   }
   const initial = {role:'user',content:t.initialText};
-  if (t.initialText && t.headerId && !recent.length && attachmentBudget) {
-    const header = await rest.get(Routes.channelMessage(id,t.headerId)); const desc = await describeAttachments(header.attachments);
-    const content = t.initialText + desc.text;
-    initial.content = desc.images.length ? [{type:'text',text:content},...desc.images] : content;
-  }
   return [...(t.initialText ? [initial] : []),...recent.reverse()];
 }
 async function closeTicket(id,t,actor,actorName) {

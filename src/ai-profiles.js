@@ -26,7 +26,7 @@ export function initializeProfiles() {
 function applyProfile() {
   const profile=store.data.aiProfiles?.[store.data.activeAi];
   config.aiProvider='deepseek';config.aiBase='https://api.deepseek.com';config.aiModel='deepseek-flash';
-  config.aiVision=false;config.aiKey=profile?.key || '';config.aiEnabled=!!profile;
+  config.aiVision=true;config.aiKey=profile?.key || '';config.aiEnabled=!!profile;
   config.activeAiName=profile?.name || '';
   config.revision=(config.revision || 0)+1;
 }
