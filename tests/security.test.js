@@ -169,7 +169,7 @@ test('persistent admin starts with two coloured controls, uses static navigation
   const home=adminPanel();assert.deepEqual(home.components[0].components.map(b=>b.label),['Bot','Functions']);assert.deepEqual(home.components[0].components.map(b=>b.style),[1,3]);assert.ok(!home.flags);
   const base={id:'i',token:'fake',guild_id:config.guildId,channel_id:channel,member:{user:{id:owner}}},rest={post:async()=>{}};
   const functions=await navigate(rest,base,['Functions']);assert.deepEqual(functions.components[0].components.map(b=>b.label),['Ticket support','Back']);
-  const support=await navigate(rest,base,['Functions','Ticket support']);assert.deepEqual(support.components[0].components.map(b=>b.label),['Ticket setup','Ticket settings','AI setup','AI settings','Back']);
+  const support=await navigate(rest,base,['Functions','Ticket support']);assert.deepEqual(support.components.flatMap(r=>r.components).map(b=>b.label),['AI: On','Ticket setup','Ticket settings','AI setup','AI settings','Back']);
   const setup=await navigate(rest,base,['Functions','Ticket support','AI setup']);assert.deepEqual(setup.components[0].components.map(b=>b.label),['View / select','Add','Edit','Delete','Back']);
   const limits=await navigate(rest,base,['Functions','Ticket support','AI settings']);assert.equal(limits.components.length,4);assert.deepEqual(limits.components.map(c=>c.component.custom_id),['aiDailyLimit','aiMaxReplies','aiCooldownMs','supportNotes']);
   const role=await navigate(rest,base,['Functions','Ticket support','Ticket setup']);assert.equal(role.components[0].components[0].type,6);
@@ -302,7 +302,7 @@ test('profile image upload is owner bound, single-use and selects the correct se
  const rest={get:async()=>({}),post:async(_,o)=>{last=o.body;if(o.body.type===9)modal=o.body.data;},patch:async(route,o)=>{if(route===`/guilds/${config.guildId}/members/@me`){changes++;assert.deepEqual(Object.keys(o.body),['avatar']);assert.match(o.body.avatar,/^data:image\/png;base64,/);}}};
  await handleProfile(rest,{...base,member:{user:{id:customer}}});assert.match(last.data.content,/Only/);
  await handleProfile(rest,base);assert.equal(changes,0);
- const submit={...base,type:5,data:{custom_id:modal.custom_id,components:[{component:{custom_id:'image',values:['file']}}],resolved:{attachments:{file:{filename:'test.png',size:8,url:'https://cdn.discordapp.com/attachments/1/2/test.png'}}}}};
+ const submit={...base,type:5,data:{custom_id:modal.custom_id,components:[{component:{custom_id:'image',values:['file']}}],resolved:{attachments:{file:{filename:'test.png',size:8,url:'https://cdn.discordapp.com/ephemeral-attachments/1/2/test.png'}}}}};
  const original=globalThis.fetch;globalThis.fetch=async()=>new Response(Buffer.from([137,80,78,71,13,10,26,10]));
  try{await handleProfile(rest,submit);assert.equal(changes,1);await handleProfile(rest,submit);assert.match(last.data.content,/expired/);assert.equal(changes,1);}finally{globalThis.fetch=original;}
 });
@@ -413,7 +413,69 @@ test('Download is signed and staff only, returns a private exact file and compre
 });
 
 test('/panel attaches the supplied banner only after an explicit owner command',async()=>{
- const posts=[];tickets.initTickets({post:async(route,o)=>{posts.push({route,...o});},patch:async()=>{}});
+ const posts=[];tickets.initTickets({post:async(route,o)=>{posts.push({route,...o});return {id:'published-help-panel'};},patch:async()=>{}});
  await tickets.onInteraction({type:2,id:'i',token:'fake',guild_id:config.guildId,channel_id:channel,member:{user:{id:owner}},data:{name:'panel'}});
  const published=posts.filter(p=>p.route===`/channels/${channel}/messages`);assert.equal(published.length,1);assert.equal(published[0].files[0].name,'support-banner.png');assert.equal(published[0].body.attachments[0].filename,'support-banner.png');
+});
+
+test('private modal upload paths are allowed only when opted in and still enforce Discord hosts',()=>{
+ const url='https://cdn.discordapp.com/ephemeral-attachments/1/2/icon.png?ex=123';
+ assert.throws(()=>attachmentUrl(url));assert.equal(attachmentUrl(url,{allowEphemeral:true}),url);
+ for(const bad of ['https://evil.test/ephemeral-attachments/1/2/icon.png','http://cdn.discordapp.com/ephemeral-attachments/a','https://cdn.discordapp.com/api/a','https://cdn.discordapp.com/ephemeral-attachments-evil/a'])assert.throws(()=>attachmentUrl(bad,{allowEphemeral:true}));
+});
+
+test('AI toggle is owner only, persists across profile initialization and key changes, with a colour-changing button',async()=>{
+ const {setTicketAi,changeProfile,initializeProfiles,listProfiles}=await import('../src/ai-profiles.js');const {adminPanel}=await import('../src/admin.js');
+ await changeProfile(owner,'add',{name:'Toggle test',key:'sk-test-key-for-toggle-12345'});
+ await assert.rejects(setTicketAi(customer,false),/Owner only/);
+ await setTicketAi(owner,false);assert.equal(config.aiEnabled,false);assert.equal(config.ticketAiEnabled,false);
+ let button=adminPanel('support').components[0].components[0];assert.equal(button.label,'AI: Off');assert.equal(button.style,4);assert.equal(button.custom_id,'admin:ticket-ai:on');
+ initializeProfiles();assert.equal(config.aiEnabled,false);assert.equal(store.data.ticketAiEnabled,false);
+ await changeProfile(owner,'activate',{id:listProfiles()[0].id});assert.equal(config.aiEnabled,false);
+ await setTicketAi(owner,true);assert.equal(config.aiEnabled,true);button=adminPanel('support').components[0].components[0];assert.equal(button.label,'AI: On');assert.equal(button.style,3);assert.equal(button.custom_id,'admin:ticket-ai:off');
+});
+
+test('AI-off ticket is a normal staff ticket, pings staff once and never sends its description to AI',async()=>{
+ const {setTicketAi}=await import('../src/ai-profiles.js'),{ticketPanel,supportPanel,textsOf}=await import('../src/ui.js');await setTicketAi(owner,false);
+ store.data.tickets={};store.data.ticketCooldowns={};Object.assign(config,{staffRole:staff,logChannel:logs,ticketCategory:category});let topic='',header,providerCalls=0;
+ const original=globalThis.fetch;globalThis.fetch=async()=>{providerCalls++;throw new Error('Must not call AI');};
+ tickets.initTickets({get:async route=>route.endsWith('/roles')?[{id:staff}]:route===`/channels/${category}`?{guild_id:config.guildId,type:4}:{guild_id:config.guildId,topic},post:async(route,o)=>{if(route===`/guilds/${config.guildId}/channels`)return {id:channel};if(route===`/channels/${channel}/messages`)header=o.body;return {id:'header'};},patch:async(_,o)=>{if(o.body.topic)topic=o.body.topic;return {id:channel,guild_id:config.guildId,topic};}});
+ try{
+  await tickets.onInteraction({type:5,id:'i',token:'fake',guild_id:config.guildId,channel_id:'panel',member:{user:{id:customer,username:'customer'}},data:{custom_id:'support:form',components:[{component:{custom_id:'kind',values:['app']}},{component:{custom_id:'details',value:'App does not open'}}]}});
+  const t=store.data.tickets[channel];assert.equal(t.aiMode,false);assert.equal(t.ai,false);assert.deepEqual(header.components[0].components.find(c=>c.type===1).components.map(b=>b.label),['Close ticket']);assert.deepEqual(header.allowed_mentions.roles,[staff]);assert.match(textsOf(header.components).join(' '),new RegExp(staff));
+  await tickets.runAnswer(channel);assert.equal(providerCalls,0);const plain=textsOf(supportPanel().components).join(' ');assert.ok(!plain.includes('DeepSeek'));assert.ok(!plain.includes('AI'));
+  await setTicketAi(owner,true);assert.deepEqual(ticketPanel(t).components[0].components.find(c=>c.type===1).components.map(b=>b.label),['Close ticket']);
+ }finally{globalThis.fetch=original;delete store.data.tickets[channel];}
+});
+
+test('AI answers a provided opening description automatically once without waiting for another customer message',async()=>{
+ const {setTicketAi}=await import('../src/ai-profiles.js');await setTicketAi(owner,true);store.data.tickets={};store.data.ticketCooldowns={};store.data.usage={};
+ const oldDelay=config.aiCooldownMs;config.aiCooldownMs=10;let topic='',packet,calls=0,answered;
+ const waiting=new Promise(r=>{answered=r;});const original=globalThis.fetch;
+ globalThis.fetch=async(_,o)=>{calls++;packet=JSON.parse(o.body);return new Response(JSON.stringify({choices:[{message:{content:'What error appears when you launch Lithium?'}}]}));};
+ tickets.initTickets({get:async route=>route.endsWith('/roles')?[{id:staff}]:route===`/channels/${category}`?{guild_id:config.guildId,type:4}:route===`/channels/${channel}`?{guild_id:config.guildId,topic}:[{id:'header',author:{id:config.appId,bot:true}}],post:async(route,o)=>{if(route===`/guilds/${config.guildId}/channels`)return {id:channel};if(route===`/channels/${channel}/messages`&&o.body.content)answered();return {id:'header'};},patch:async(_,o)=>{if(o.body.topic)topic=o.body.topic;return {id:channel,guild_id:config.guildId,topic};}});
+ try{
+  await tickets.onInteraction({type:5,id:'i',token:'fake',guild_id:config.guildId,channel_id:'panel',member:{user:{id:customer,username:'customer'}},data:{custom_id:'support:form',components:[{component:{custom_id:'kind',values:['app']}},{component:{custom_id:'details',value:'Lithium closes while starting.'}}]}});
+  let deadline;try{await Promise.race([waiting,new Promise((_,reject)=>{deadline=setTimeout(()=>reject(new Error('Opening answer never arrived')),1000);})]);}finally{clearTimeout(deadline);}
+  assert.equal(calls,1);assert.match(JSON.stringify(packet.messages),/Lithium closes while starting/);await tickets.runAnswer(channel);assert.equal(calls,1);assert.equal(store.data.tickets[channel].openingAnswered,true);
+ }finally{globalThis.fetch=original;config.aiCooldownMs=oldDelay;delete store.data.tickets[channel];}
+});
+
+test('turning AI off suppresses an in-flight reply and refreshes existing ticket controls without new messages',async()=>{
+ const {setTicketAi}=await import('../src/ai-profiles.js');await setTicketAi(owner,true);store.data.supportPanels={};store.data.usage={};
+ const t={owner:customer,headerId:'header',aiMode:true,ai:true,consent:true,share:false,aiCalls:0};store.data.tickets[channel]=t;
+ const topic=`lithium-ticket:${customer}:${signTicket(store.key,config.guildId,channel,customer)}`;let release,entered,sent=false,edited;
+ const waiting=new Promise(r=>{entered=r;}),original=globalThis.fetch;
+ globalThis.fetch=async()=>{entered();return new Promise(r=>{release=r;});};
+ tickets.initTickets({get:async route=>route===`/channels/${channel}`?{guild_id:config.guildId,topic}:[{id:'user-message',author:{id:customer},content:'Please help'}],post:async(_,o)=>{if(o?.body?.content)sent=true;},patch:async(_,o)=>{edited=o.body;}});
+ try{const op=tickets.runAnswer(channel);await waiting;await setTicketAi(owner,false);await tickets.refreshTicketAiPanels();assert.deepEqual(edited.components[0].components.find(c=>c.type===1).components.map(b=>b.label),['Close ticket']);release(new Response(JSON.stringify({choices:[{message:{content:'Stale reply'}}]})));await op;assert.equal(sent,false);assert.equal(t.ai,true);await setTicketAi(owner,true);await tickets.refreshTicketAiPanels();assert.equal(edited.components[0].components.find(c=>c.type===1).components[0].label,'Request staff');}
+ finally{globalThis.fetch=original;delete store.data.tickets[channel];}
+});
+
+test('admin toggle edits the same button and existing help panel, without posting any new message',async()=>{
+ const {setTicketAi}=await import('../src/ai-profiles.js');await setTicketAi(owner,true);store.data.tickets={};store.data.supportPanels={[channel]:['help-panel']};let admin,help;const posts=[];
+ const rest={post:async(route,o)=>{posts.push({route,...o.body});},patch:async(route,o)=>{if(route.endsWith('/admin-message'))admin=o.body;else if(route.endsWith('/help-panel'))help=o.body;}};tickets.initTickets(rest);
+ const base={type:3,id:'i',token:'fake',guild_id:config.guildId,channel_id:channel,message:{id:'admin-message'},member:{user:{id:owner}}};
+ await handleAdmin(rest,{...base,data:{custom_id:'admin:ticket-ai:off'}});assert.equal(config.aiEnabled,false);assert.equal(admin.components[0].components[0].label,'AI: Off');assert.equal(admin.components[0].components[0].style,4);assert.ok(!JSON.stringify(help).includes('DeepSeek'));assert.equal(help.components[0].components.find(c=>c.type===1).components[0].emoji.name,'💬');
+ await handleAdmin(rest,{...base,data:{custom_id:'admin:ticket-ai:on'}});assert.equal(config.aiEnabled,true);assert.equal(admin.components[0].components[0].label,'AI: On');assert.equal(admin.components[0].components[0].style,3);assert.ok(JSON.stringify(help).includes('DeepSeek'));assert.ok(posts.every(p=>p.type===6));assert.ok(!JSON.stringify(admin).includes(config.aiKey));store.data.supportPanels={};
 });

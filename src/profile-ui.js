@@ -40,7 +40,7 @@ export async function handleProfile(rest,i){
   try{
    const field=i.data.components?.flatMap(c=>[c.component,...(c.components||[])]).find(c=>c?.custom_id==='image');
    const attachment=i.data.resolved?.attachments?.[field?.values?.[0]];
-   const data=imageData(await downloadAttachment(attachment,4_000_000));
+   const data=imageData(await downloadAttachment(attachment,4_000_000,{allowEphemeral:true}));
    const [scope,name]=f.action.split('-');
    await rest.patch(scope==='global'?'/users/@me':`/guilds/${config.guildId}/members/@me`,{body:{[name]:data}});
    notice=`${scope==='global'?'Global':'Server'} ${name} updated.`;

@@ -43,7 +43,14 @@ export function textsOf(components = []) {
 // The panel people open tickets from
 // ---------------------------------------------------------------------------
 export function supportPanel() {
-  return JSON.parse(readFileSync(new URL('../assets/panel.json',import.meta.url),'utf8'));
+  const panel=JSON.parse(readFileSync(new URL('../assets/panel.json',import.meta.url),'utf8'));
+  if(!config.aiEnabled)for(const component of panel.components[0].components){
+    if(component.type!==10)continue;
+    if(component.content.startsWith('##'))component.content='## 💬 Need help?\nOpen a private ticket to contact our support team.';
+    else if(component.content.startsWith('**How it works**'))component.content='**How it works**\n`1` Pick your problem\n`2` Describe what happened\n`3` Our support team replies in your ticket';
+    else if(component.content.startsWith('-#'))component.content='-# 🔒 Your ticket is visible to you, staff and server administrators.';
+  }
+  return panel;
 }
 export const supportPanelFiles=()=>[{name:'support-banner.png',data:readFileSync(new URL('../assets/support-banner.png',import.meta.url))}];
 export const PROBLEMS={
@@ -59,15 +66,16 @@ export function ticketModal(){return {custom_id:'support:form',title:'Open a tic
 export function field(data,name){return data?.components?.flatMap(c=>[c.component,...(c.components||[])]).find(c=>c?.custom_id===name);}
 
 /** Human help stays available, including when no AI key is configured. */
+export const ticketUsesAi=t=>config.ticketAiEnabled!==false&&t.aiMode!==false;
 export const ticketButtons = (aiOn, state={}) => row([
-  { label: "Request staff", id: "support:human", emoji: "🙋", disabled: !!(state.closing||state.staffNotified) },
+  ...(ticketUsesAi(state)?[{ label: "Request staff", id: "support:human", emoji: "🙋", disabled: !!(state.closing||state.staffNotified) }]:[]),
   { label: "Close ticket", id: "support:close", style: STYLE.DANGER, emoji: "🔒", disabled: !!state.closing },
 ]);
 
 export function ticketPanel(t) {
-  const children=[text(`## Support ticket\nOpened by <@${t.owner}> ${ts(t.created||new Date())}`),sep(),text(t.initialText||'Support request'),ticketButtons(t.ai,t)];
-  if(t.staffNotified)children.push(text(`Staff has been notified${config.staffRole?` · <@&${config.staffRole}>`:''}.`));
-  if(t.panelError)children.push(text(t.panelError));
+  const children=[text(`## Support ticket\nOpened by <@${t.owner}> ${ts(t.created||new Date())}`),sep(),text((t.initialText||'Support request')+(!ticketUsesAi(t)&&config.staffRole?`\n\nSupport team: <@&${config.staffRole}>`:'')),ticketButtons(t.ai,t)];
+  if(t.staffNotified&&ticketUsesAi(t))children.push(text(`Staff has been notified${config.staffRole?` · <@&${config.staffRole}>`:''}.`));
+  if(t.panelError&&(t.panelErrorType!=='ai'||ticketUsesAi(t)))children.push(text(t.panelError));
   if(t.closeConfirmation&&!t.closing)children.push(text('Close this ticket? It will be deleted only after the transcript is saved.'),row([
     {label:'Confirm close',id:`support:close-yes:${t.closeConfirmation.nonce}`,style:STYLE.DANGER},
     {label:'Cancel',id:'support:close-cancel'},

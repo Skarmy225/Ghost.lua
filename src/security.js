@@ -23,9 +23,9 @@ export function httpsOrigin(value, type = 'site') {
   if (type === 'supabase' && !/^[a-z0-9-]+\.supabase\.co$/.test(url.hostname)) throw new Error('Use your hosted Supabase project origin');
   return url.origin;
 }
-export function attachmentUrl(value) {
+export function attachmentUrl(value,{allowEphemeral=false}={}) {
   const url = new URL(value);
-  if (url.protocol !== 'https:' || url.username || url.password || url.port || !['cdn.discordapp.com', 'media.discordapp.net'].includes(url.hostname) || !url.pathname.startsWith('/attachments/')) throw new Error('Not a Discord attachment');
+  if (url.protocol !== 'https:' || url.username || url.password || url.port || !['cdn.discordapp.com', 'media.discordapp.net'].includes(url.hostname) || !(url.pathname.startsWith('/attachments/')||allowEphemeral&&url.pathname.startsWith('/ephemeral-attachments/'))) throw new Error('Not a Discord attachment');
   return url.href;
 }
 export async function readBounded(response, limit) {

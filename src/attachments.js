@@ -1,9 +1,9 @@
 import { attachmentUrl, readBounded, redact } from './security.js';
 import { config } from './config.js';
 
-export async function downloadAttachment(attachment, limit = 4_000_000) {
+export async function downloadAttachment(attachment, limit = 4_000_000, options={}) {
   if (!attachment || !Number.isFinite(attachment.size) || attachment.size < 0 || attachment.size > limit) throw new Error('Attachment too large or invalid');
-  const response = await fetch(attachmentUrl(attachment.url), {redirect: 'error', signal: AbortSignal.timeout(10000)});
+  const response = await fetch(attachmentUrl(attachment.url,options), {redirect: 'error', signal: AbortSignal.timeout(10000)});
   if (!response.ok) throw new Error('Attachment unavailable');
   return readBounded(response, limit);
 }

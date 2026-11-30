@@ -16,6 +16,7 @@ function checkKey(value) {
 export function initializeProfiles() {
   const firstUse=!Object.hasOwn(store.data,'aiProfiles');
   store.data.aiProfiles ??= {};
+  store.data.ticketAiEnabled ??= true;
   // Preserve a previously configured DeepSeek credential; never forward another provider's key.
   if (firstUse && config.aiProvider === 'deepseek' && config.aiKey) {
     const id=randomUUID();store.data.aiProfiles[id]={name:'Existing DeepSeek',key:checkKey(config.aiKey)};store.data.activeAi=id;
@@ -26,7 +27,8 @@ export function initializeProfiles() {
 function applyProfile() {
   const profile=store.data.aiProfiles?.[store.data.activeAi];
   config.aiProvider='deepseek';config.aiBase='https://api.deepseek.com';config.aiModel='deepseek-flash';
-  config.aiVision=true;config.aiKey=profile?.key || '';config.aiEnabled=!!profile;
+  config.ticketAiEnabled=store.data.ticketAiEnabled!==false;
+  config.aiVision=true;config.aiKey=profile?.key || '';config.aiEnabled=config.ticketAiEnabled&&!!profile;
   config.activeAiName=profile?.name || '';
   config.revision=(config.revision || 0)+1;
 }
@@ -37,6 +39,17 @@ export function profileByName(name) {
   return listProfiles().find(p=>normalized(p.name)===normalized(name));
 }
 let writes=Promise.resolve();
+export function setTicketAi(actor,enabled){
+  const work=writes.then(async()=>{
+    if(!isOwner(actor))throw new Error('Owner only.');
+    if(typeof enabled!=='boolean')throw new Error('Invalid AI state');
+    if(enabled&&!store.data.aiProfiles?.[store.data.activeAi])throw new Error('Add and select an AI key first.');
+    const before={enabled:store.data.ticketAiEnabled,audit:[...store.data.audit]};
+    store.data.ticketAiEnabled=enabled;store.data.audit.push({at:new Date().toISOString(),actor,setting:'ticketAiEnabled'});store.data.audit=store.data.audit.slice(-100);
+    try{await store.save();applyProfile();}catch(e){store.data.ticketAiEnabled=before.enabled;store.data.audit=before.audit;throw e;}
+  });
+  writes=work.catch(()=>{});return work;
+}
 export function changeProfile(actor, operation, input={}) {
   // Keep read/validate/write/activate in one queue so simultaneous forms cannot overwrite each other.
   const work=writes.then(async()=>{

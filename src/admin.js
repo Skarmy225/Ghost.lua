@@ -3,8 +3,8 @@ import {readFile} from 'node:fs/promises';
 import {Routes} from '@discordjs/core';
 import {config} from './config.js';
 import {store,isOwner,updateSetting,validateSetting} from './settings.js';
-import {listProfiles,profileByName,changeProfile} from './ai-profiles.js';
-import {recoverTicket} from './tickets.js';
+import {listProfiles,profileByName,changeProfile,setTicketAi} from './ai-profiles.js';
+import {recoverTicket,refreshTicketAiPanels} from './tickets.js';
 import {safeLog} from './security.js';
 import {handleProfile} from './profile-ui.js';
 import {ticketSetupPanel} from './setup-ui.js';
@@ -46,8 +46,8 @@ export function adminPanel(page='home',notice=''){
   buttons=[go('Ticket support','support',1),go('Back','home')];
  }else if(page==='support'){
   title='Functions / Ticket support';description='Tickets and their AI assistant belong to the same support function. Setup contains essentials; Settings opens the detailed parameters together.';
-  fields=[{name:'Tickets',value:`Moderator role: ${mention(config.staffRole)}\nCategory: ${mention(config.ticketCategory)}\nLogs: ${mention(config.logChannel)}`,inline:true},{name:'AI assistant',value:`Key: ${config.activeAiName||'Not configured'}\n${config.aiDailyLimit} calls/day ? ${config.aiMaxReplies} replies/ticket`,inline:true}];
-  buttons=[go('Ticket setup','ticketSetup',1),btn('Ticket settings','group:ticketSettings',3),go('AI setup','keys',1),btn('AI settings','group:aiSettings',3),go('Back','functions')];
+  fields=[{name:'Tickets',value:`Moderator role: ${mention(config.staffRole)}\nCategory: ${mention(config.ticketCategory)}\nLogs: ${mention(config.logChannel)}`,inline:true},{name:'AI assistant',value:`Function: ${config.ticketAiEnabled===false?'Off':'On'}\nKey: ${config.activeAiName||'Not configured'}\n${config.aiDailyLimit} calls/day · ${config.aiMaxReplies} replies/ticket`,inline:true}];
+  buttons=[btn(config.ticketAiEnabled===false?'AI: Off':'AI: On',`ticket-ai:${config.ticketAiEnabled===false?'on':'off'}`,config.ticketAiEnabled===false?4:3),go('Ticket setup','ticketSetup',1),btn('Ticket settings','group:ticketSettings',3),go('AI setup','keys',1),btn('AI settings','group:aiSettings',3),go('Back','functions')];
  }else if(page==='ticketSetup'){
   title='Tickets / Setup';description='Choose the moderator role and channels below. Existing tickets keep their original permissions.';
   buttons=[btn('Moderator role','pick:staffRole',1),btn('Ticket category','pick:ticketCategory',1),btn('Transcript channel','pick:logChannel',1),go('Back','support')];
@@ -118,6 +118,14 @@ export async function handleAdmin(rest,i){
  if(i.guild_id!==config.guildId||!isOwner(i.member?.user?.id)){await reply(rest,i,'Only the configured bot owner can use these controls.');return true;}
  if(command){await openCommand(rest,i);return true;}
  const [,action,name]=i.data.custom_id.split(':');
+ if(action==='ticket-ai'&&i.type===3&&['on','off'].includes(name)){
+  await rest.post(Routes.interactionCallback(i.id,i.token),{body:{type:6}});let notice;
+  try{
+   await setTicketAi(i.member.user.id,name==='on');
+   const result=await refreshTicketAiPanels();notice=`AI ${name==='on'?'enabled':'disabled'}.${result.failed?' Some panels could not be refreshed; use their controls to refresh them.':''}`;
+  }catch(e){safeLog('[ticket-ai-toggle]',e);notice='Not changed. To enable AI, add and select a DeepSeek key first.';}
+  await complete(rest,i,{channel:i.channel?.id??i.channel_id,message:i.message?.id},'support',notice);return true;
+ }
  if(action==='page'&&i.type===3){await show(rest,i,name);return true;}
  if(action==='group'&&i.type===3&&groups[name]){
   await modal(rest,i,{action:'group',group:name},name==='aiSettings'?'AI settings':name==='ticketSettings'?'Ticket settings':name==='botSetup'?'Bot setup':'Bot settings',groups[name].map(n=>input(n,spec[n][0],valueFor(n),false,!['siteUrl','supportNotes'].includes(n),spec[n][1])));return true;
