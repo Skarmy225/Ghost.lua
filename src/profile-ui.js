@@ -1,4 +1,4 @@
-﻿import {randomBytes} from 'node:crypto';
+import {randomBytes} from 'node:crypto';
 import {Routes} from '@discordjs/core';
 import {config} from './config.js';
 import {store,isOwner} from './settings.js';
@@ -8,7 +8,7 @@ const forms=new Map();
 const actions=new Set(['global-avatar','global-banner','server-avatar','server-banner']);
 const reply=(rest,i,content)=>rest.post(Routes.interactionCallback(i.id,i.token),{body:{type:4,data:{content,flags:64,allowed_mentions:{parse:[]}}}});
 export async function profilePanel(rest,notice=''){
- const [user,member]=await Promise.all([rest.get('/users/@me'),rest.get(`/guilds/${config.guildId}/members/@me`)]);
+ const [user,member]=await Promise.all([rest.get('/users/@me'),rest.get(`/guilds/${config.guildId}/members/${config.appId}`)]);
  const button=(label,action,style=1)=>({type:2,style,label,custom_id:`profile:${action}`});
  return {content:'',embeds:[{title:'Bot / Avatar and banner',description:'Global images belong to the bot account. Server images override them only in this server. Images change only after you upload a file.',color:0x5865f2,
   fields:[{name:'Global profile',value:`Avatar: ${user.avatar?'set':'default'}\nBanner: ${user.banner?'set':'not set'}`,inline:true},{name:'This server',value:`Avatar override: ${member.avatar?'set':'none; uses global'}\nBanner override: ${member.banner?'set':'none; uses global'}`,inline:true},...(notice?[{name:'Result',value:notice}]:[])],footer:{text:'Lithium · Owner controls'}}],

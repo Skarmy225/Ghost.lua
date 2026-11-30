@@ -6,7 +6,7 @@
   "liveStatus": "CODE PATCHED - NOT VERIFIED",
   "checks": {
     "syntax": "passed",
-    "mockTestsPassed": 35,
+    "mockTestsPassed": 36,
     "npmAuditKnownAdvisories": 0
   },
   "originalZipSha256": "99227291f4848525f92ed5f91a5c5b9693b0a1bdc6b0b098a5dfcaa6d0ba0dda",
@@ -36,13 +36,13 @@
     "src/tickets.js": "cfe7b498d45cd3741efedd27f65809af726614d660936133bfec7774408c65a7",
     "src/transcripts.js": "5d235ba951783f89a86207f4b6e9f73c9be1a440b566a7a9ce01c4adb7eba724",
     "src/ui.js": "f76308b37f8acc76822ac2d75633d05b8a51c056cbc76fd42cf3cfffc78a786e",
-    "tests/security.test.js": "2e5e14e6da794f51649fdd0fbe7b08811aab8e5d26b87ee93cfd16a74486c576",
+    "tests/security.test.js": "f3e1f32dd0a74de944682b6c74e30a771b9df13afea121a7cb2fa19c39a40eb4",
     "tools/bootstrap.mjs": "402295dd3afbbefa802f4f58bf3334cdee5d4f19de10edecc72cc0f4f3eea90a",
     "tools/check.mjs": "9888ef7e5ea5ade8e1c346e751130b283bf23a297b70a79a5c594f7eccf16325",
     "src/github-archive.js": "6a1e6ade50666bf4c92f638b5c0293b6ffc761fee655d8a5958660dbec6873eb",
     "src/github-known-hosts": "c73ac5d045cd2a359d2202b79b551fb22a638463d5ddbe5ed59b1b3998869c88",
     "src/setup-ui.js": "4250dd960cb21ceb1bf34eb9cc8a09ddd19ab7b71e334bf9cec47cc64d7d5308",
-    "src/profile-ui.js": "834e25ee540cab47012faf5d938f9d63d0fca97e2c51fb0c61aed48bf74846b4",
+    "src/profile-ui.js": "7d9cf740cf0a4e3b2d760788767796d749afed42374d1a23486a4cc1d1c5a51c",
     "src/transcript-view.js": "8004ce2003fa3b31f7f1647614ddd962b5bfa9c685b7833a1cbff4984bc7fce0"
   }
 }

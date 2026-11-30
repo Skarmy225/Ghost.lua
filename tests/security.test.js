@@ -311,3 +311,9 @@ test('AI request separates authentication from prompt and has no bot or GitHub c
  globalThis.fetch=async(url,o)=>{assert.equal(url,'https://api.deepseek.com/chat/completions');packet=JSON.parse(o.body);headers=o.headers;return new Response(JSON.stringify({choices:[{message:{content:'What error is on screen?'}}]}));};
  try{await askAI([{role:'user',content:'App will not open.'}],null);assert.equal(headers.Authorization,'Bearer '+config.aiKey);assert.ok(!JSON.stringify(packet).includes(config.aiKey));assert.ok(!JSON.stringify(packet).includes(config.token));assert.ok(!('tools' in packet));assert.equal(packet.max_tokens,250);assert.equal(packet.messages[0].role,'system');assert.match(packet.messages[0].content,/one most relevant question/);assert.match(packet.messages[0].content,/can't see this customer's account/);}finally{globalThis.fetch=original;}
 });
+
+test('profile status reads the numeric bot member endpoint rather than the modify-only @me route',async()=>{
+ const {profilePanel}=await import('../src/profile-ui.js');const reads=[];
+ await profilePanel({get:async(route)=>{reads.push(route);return {};}});
+ assert.deepEqual(reads,['/users/@me',`/guilds/${config.guildId}/members/${config.appId}`]);
+});
