@@ -6,7 +6,7 @@
   "liveStatus": "CODE PATCHED - NOT VERIFIED",
   "checks": {
     "syntax": "passed",
-    "mockTestsPassed": 29,
+    "mockTestsPassed": 30,
     "npmAuditKnownAdvisories": 0
   },
   "originalZipSha256": "99227291f4848525f92ed5f91a5c5b9693b0a1bdc6b0b098a5dfcaa6d0ba0dda",
@@ -19,10 +19,10 @@
     "MIGRATION.md": "5a61b15d4310819c0069a93eaa9b8fa29beef5f7aafe2164f2bebef16756561d",
     "package-lock.json": "b201daae41f39d34c6d7a034508b4b977b8ad010695bdef1cf08130cb41a1689",
     "package.json": "9492c087277ceabdbdcf5a9f7f4babc8110ca6a1ba8619bc0765e84dffa5e6f4",
-    "README.md": "68f276d43986b86ae33e9c15569df207c74feb655517542b5d7464e770b7b570",
+    "README.md": "0d83a0fe154a5303c8abfdfe45fc921b55cfbb64ed7db3eba28783af921e5a96",
     "SECURITY-REVIEW.md": "a98db629d9bc3f591739cee6a4734e4f01236ed6332a371e23636ab5b7388955",
     "src/account.js": "89c1292fd257d23a3631e708c51ca39cc578cfc4b0d1b4a1a918ed5a8c177eb5",
-    "src/admin.js": "c79441f8bc712beefba353473dbeb33263a9b6f309bc1963de10925d916efd44",
+    "src/admin.js": "3a1d721314d662b04618803eaccfcb554f77d563826885683f5895a42bb85ea9",
     "src/ai-admin.js": "a5231d37273a809e7896da6186038af8868e9aff1b8b1f9f3817959c211feaaa",
     "src/ai-profiles.js": "999ffdf2528176623301f801ee1b459704e4a2776e653b864e52de16a8a6e58b",
     "src/ai.js": "2c2264c806fd26d57d7712d0f3400c2712abbd763ad4b2f477741ae5184345cd",
@@ -36,10 +36,11 @@
     "src/tickets.js": "cfe7b498d45cd3741efedd27f65809af726614d660936133bfec7774408c65a7",
     "src/transcripts.js": "b5ee3a3b9e68859ee6566a0c6ba10a166ab6b40d434b58236bafef2c2665b0d4",
     "src/ui.js": "f76308b37f8acc76822ac2d75633d05b8a51c056cbc76fd42cf3cfffc78a786e",
-    "tests/security.test.js": "b11a5e490d9a2c90feb816863becdc8edd43114b985a9529f365e6da37009043",
+    "tests/security.test.js": "f0c955ef9b89a7533adce706cc8a5566a88833c1788ef9571a478ea3b0238e6f",
     "tools/bootstrap.mjs": "402295dd3afbbefa802f4f58bf3334cdee5d4f19de10edecc72cc0f4f3eea90a",
     "tools/check.mjs": "9888ef7e5ea5ade8e1c346e751130b283bf23a297b70a79a5c594f7eccf16325",
     "src/github-archive.js": "8a9e174bac83dec7e7c2368e92cc19a297aa8e7cb9cb9066161a6bc382891f76",
-    "src/github-known-hosts": "c73ac5d045cd2a359d2202b79b551fb22a638463d5ddbe5ed59b1b3998869c88"
+    "src/github-known-hosts": "c73ac5d045cd2a359d2202b79b551fb22a638463d5ddbe5ed59b1b3998869c88",
+    "src/setup-ui.js": "4250dd960cb21ceb1bf34eb9cc8a09ddd19ab7b71e334bf9cec47cc64d7d5308"
   }
 }

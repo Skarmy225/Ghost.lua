@@ -21,7 +21,7 @@ after(async()=>{tickets.stopTickets();await store.close();await rm(dir,{recursiv
 
 async function navigate(rest,base,labels) {
   let data;
-  const wrapped={...rest,post:async(route,o)=>{data=o.body.data;return rest.post(route,o);}};
+  const wrapped={...rest,post:async(route,o)=>{if(o.body.data)data=o.body.data;return rest.post(route,o);},patch:async(route,o)=>{data=o.body;return rest.patch?.(route,o);}};
   await handleAdmin(wrapped,{...base,message:{id:'admin-message'},type:3,data:{custom_id:'admin:page:home'}});
   for(const label of labels) {
     const button=data.components.flatMap(r=>r.components||[]).find(c=>c.label===label);
@@ -170,7 +170,7 @@ test('persistent admin starts with two coloured controls, uses static navigation
   const support=await navigate(rest,base,['Functions','Ticket support']);assert.deepEqual(support.components[0].components.map(b=>b.label),['Ticket setup','Ticket settings','AI setup','AI settings','Back']);
   const setup=await navigate(rest,base,['Functions','Ticket support','AI setup']);assert.deepEqual(setup.components[0].components.map(b=>b.label),['View / select','Add','Edit','Delete','Back']);
   const limits=await navigate(rest,base,['Functions','Ticket support','AI settings']);assert.equal(limits.components.length,4);assert.deepEqual(limits.components.map(c=>c.component.custom_id),['aiDailyLimit','aiMaxReplies','aiCooldownMs','supportNotes']);
-  const role=await navigate(rest,base,['Functions','Ticket support','Ticket setup','Moderator role']);assert.equal(role.components[0].components[0].type,6);
+  const role=await navigate(rest,base,['Functions','Ticket support','Ticket setup']);assert.equal(role.components[0].components[0].type,6);
 });
 test('settings forms bind owner and channel, convert seconds, reject bounds and replay',async()=>{
  const base={id:'i',token:'fake',guild_id:config.guildId,channel_id:channel,member:{user:{id:owner}}};
@@ -191,8 +191,8 @@ test('public navigation denies non-owners including forged component IDs',async(
 test('transcript picker rejects public channels before storing',async()=>{
  const base={id:'i',token:'fake',guild_id:config.guildId,channel_id:channel,member:{user:{id:owner}}};let latest;
  const rest={post:async()=>{},get:async()=>({guild_id:config.guildId,type:0,permission_overwrites:[]}),patch:async(_,o)=>{latest=o.body;}};
- const picker=await navigate(rest,base,['Functions','Ticket support','Ticket setup','Transcript channel']),before=config.logChannel;
- await handleAdmin(rest,{...base,type:3,message:{id:'admin-message'},data:{custom_id:picker.components[0].components[0].custom_id,values:[logs]}});
+ const picker=await navigate(rest,base,['Functions','Ticket support','Ticket setup']),before=config.logChannel;
+ await handleAdmin(rest,{...base,type:3,message:{id:'admin-message'},data:{custom_id:picker.components[2].components[0].custom_id,values:[logs]}});
  assert.match(JSON.stringify(latest),/Not saved/);assert.equal(config.logChannel,before);
 });
 test('named AI edit keeps a blank key, rejects collisions and stale forms, and never exposes credentials',async()=>{
@@ -250,4 +250,18 @@ test('admin command creates one public panel, then edits it on repeated invocati
  let posts=0,patches=0;const channel_id='999999999999999999';const rest={get:async()=>({guild_id:config.guildId,type:0}),post:async(route,o)=>{if(route===`/channels/${channel_id}/messages`){posts++;assert.ok(!o.body.flags);return {id:'public-panel'};}},patch:async()=>{patches++;},delete:async()=>{}};
  const command={type:2,id:'i',token:'fake',guild_id:config.guildId,channel_id,member:{user:{id:owner}},data:{name:'admin'}};
  await handleAdmin(rest,command);await handleAdmin(rest,command);assert.equal(posts,1);assert.equal(patches,1);
+});
+
+test('setup dashboard displays all selections, readiness and channel privacy failures together',async()=>{
+ const {ticketSetupPanel,channelPermissions}=await import('../src/setup-ui.js');config.staffRole=staff;config.ticketCategory=category;config.logChannel=logs;
+ let privateLogs=true;
+ const fake={get:async(route)=>{
+  if(route.endsWith('/roles'))return [{id:config.guildId,permissions:'0'},{id:staff,name:'Moderators',permissions:'0'},{id:'bot-role',permissions:'8'}];
+  if(route.includes('/members/'))return {roles:['bot-role']};
+  if(route===`/channels/${category}`)return {id:category,name:'Test tickets',type:4,guild_id:config.guildId};
+  return {id:logs,name:'test-logs',type:0,guild_id:config.guildId,permission_overwrites:privateLogs?[{id:config.guildId,deny:'1024',allow:'0'}]:[]};
+ }};
+ const ready=await ticketSetupPanel(fake);assert.equal(ready.embeds[0].color,0x2ecc71);assert.equal(ready.components.length,4);assert.deepEqual(ready.components.slice(0,3).map(r=>r.components[0].default_values[0].id),[staff,category,logs]);assert.ok(ready.embeds[0].fields.every(f=>f.value.startsWith('Ready')));
+ privateLogs=false;const invalid=await ticketSetupPanel(fake);assert.equal(invalid.embeds[0].color,0xf1c40f);assert.match(invalid.embeds[0].fields[2].value,/Invalid.*everyone/);assert.ok(!invalid.components[2].components[0].default_values);
+ const perms=channelPermissions([{id:config.guildId,permissions:'3072'},{id:'assigned',permissions:'0'}],{roles:['assigned']},{permission_overwrites:[{id:config.guildId,type:0,deny:'2048',allow:'0'},{id:'assigned',type:0,allow:'2048',deny:'0'},{id:config.appId,type:1,deny:'1024',allow:'0'}]});assert.equal(perms,2048n);
 });

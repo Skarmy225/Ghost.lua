@@ -6,6 +6,7 @@ import {store,isOwner,updateSetting,validateSetting} from './settings.js';
 import {listProfiles,profileByName,changeProfile} from './ai-profiles.js';
 import {recoverTicket} from './tickets.js';
 import {safeLog} from './security.js';
+import {ticketSetupPanel} from './setup-ui.js';
 import {archiveRepo,archiveBranch} from './github-archive.js';
 export const adminCommand={name:'admin',description:'Open the bot management panel',type:1,default_member_permissions:'0',contexts:[0]};
 const forms=new Map();
@@ -63,18 +64,21 @@ export function adminPanel(page='home',notice=''){
 }
 const reply=(rest,i,content)=>rest.post(Routes.interactionCallback(i.id,i.token),{body:{type:4,data:{content,flags:64,allowed_mentions:{parse:[]}}}});
 const field=(data,name)=>data.components?.flatMap(c=>[c.component,...(c.components||[])]).find(c=>c?.custom_id===name)?.value??'';
-async function show(rest,i,page,notice=''){return rest.post(Routes.interactionCallback(i.id,i.token),{body:{type:7,data:adminPanel(page,notice)}});}
+async function show(rest,i,page,notice=''){
+ if(page==='ticketSetup'){await rest.post(Routes.interactionCallback(i.id,i.token),{body:{type:6}});return rest.patch(Routes.webhookMessage(config.appId,i.token),{body:await ticketSetupPanel(rest,notice)});}
+ return rest.post(Routes.interactionCallback(i.id,i.token),{body:{type:7,data:adminPanel(page,notice)}});
+}
 function session(i,details){
  for(const [id,s]of forms)if(s.expires<Date.now())forms.delete(id);
  while(forms.size>=100)forms.delete(forms.keys().next().value);
  const id=randomBytes(16).toString('hex');forms.set(id,{actor:i.member.user.id,guild:i.guild_id,channel:i.channel?.id??i.channel_id,message:i.message?.id??store.data.adminPanels?.[i.channel?.id??i.channel_id],expires:Date.now()+300000,...details});return id;
 }
 function input(name,label,value='',secret=false,required=true,description=''){
- return {type:18,label,...(description?{description}:{}),component:{type:4,custom_id:name,style:name==='supportNotes'?2:1,required,max_length:secret?500:name==='supportNotes'?3500:200,...(secret?{}:{value})}};
+ return {type:18,label,...(description?{description}:{}),component:{type:4,custom_id:name,style:name==='supportNotes'?2:1,required,max_length:secret?500:name==='supportNotes'?3500:name==='name'?40:200,...(secret?{}:{value})}};
 }
 async function modal(rest,i,details,title,components){const id=session(i,details);await rest.post(Routes.interactionCallback(i.id,i.token),{body:{type:9,data:{custom_id:`admin:form:${id}`,title,components}}});}
 async function complete(rest,i,s,page,notice){
- const body=adminPanel(page,notice);
+ const body=page==='ticketSetup'?await ticketSetupPanel(rest,notice):adminPanel(page,notice);
  if(s.message)await rest.patch(Routes.channelMessage(s.channel,s.message),{body});
  else await rest.patch(Routes.webhookMessage(config.appId,i.token),{body});
 }
@@ -151,7 +155,7 @@ export async function handleAdmin(rest,i){
   let page=s.action==='group'?groupPage(s.group):'keys',notice;
   try{
    if(s.action==='group'){
-    const values=groups[s.group].map(n=>[n,parse(n,String(field(i.data,n)).trim())]);for(const [n,v]of values)validateSetting(n,v);
+    const values=groups[s.group].map(n=>[n,parse(n,String(field(i.data,n)).trim())]);for(const [n,v]of values){try{validateSetting(n,v);}catch{const e=new Error('Invalid setting');e.safeMessage=`${spec[n][0]}: ${spec[n][1]}`;throw e;}}
     // Validate the entire form before applying any field.
     for(const [n,v]of values)await updateSetting(i.member.user.id,n,v);notice='Settings saved.';
    }else if(s.action.endsWith('-lookup')){
@@ -162,7 +166,7 @@ export async function handleAdmin(rest,i){
    }else{
     await changeProfile(i.member.user.id,s.action==='key-add'?'add':'edit',{id:s.id,version:s.version,name:field(i.data,'name'),key:field(i.data,'key')});notice='Key saved. Secret values stay hidden.';
    }
-  }catch(e){safeLog('[admin-form]',e);notice='Not saved. Check the input, duplicate key names, or whether the entry changed.';}
+  }catch(e){safeLog('[admin-form]',e);notice=e.safeMessage?`Not saved. ${e.safeMessage}`:'Not saved. Check the input, duplicate key names, or whether the entry changed.';}
   await complete(rest,i,s,page,notice);
   if(!i.message&&s.message)await rest.delete(Routes.webhookMessage(config.appId,i.token));return true;
  }

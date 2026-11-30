@@ -26,7 +26,7 @@ For a local test, run `node tools/bootstrap.mjs` to create a private `.env` with
 - `/admin`: opens or refreshes the same public control panel in the channel where you explicitly run it. Startup never posts panels. Controls check the configured owner on every interaction; no temporary navigation sessions.
 - Home has two buttons: Bot and Functions.
 - Bot > Setup: website configuration. Bot > Settings: panel colour. Maintenance holds backups, recent changes and ticket recovery.
-- Functions > Ticket support > Ticket setup: moderator role, ticket category and private transcript channel. Settings opens one form for maximum open tickets and per-person opening cooldown.
+- Functions > Ticket support > Ticket setup: one dashboard with role/category/log selectors, current values, readiness checks, transcript privacy and bot permission checks. Settings opens one form for maximum open tickets and per-person opening cooldown.
 - Functions > Ticket support > AI setup: named keys, select/add/edit/delete. Settings opens one form for daily calls, replies per ticket, reply delay and support instructions.
 - Key and setting forms are private, owner/channel-bound, expire in five minutes and cannot be replayed. Secret fields are never prefilled or echoed.
 - `/panel`: posts the customer ticket panel. Open ticket shows issue type and an optional description (required for Other). AI waits for the next customer message.
