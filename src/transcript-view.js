@@ -2,10 +2,13 @@ import {createHmac} from 'node:crypto';
 import {Routes} from '@discordjs/core';
 import {config} from './config.js';
 import {store,isOwner} from './settings.js';
-import {loadTranscript} from './github-archive.js';
+import {loadTranscript,loadTranscriptText} from './github-archive.js';
+import {gzip} from 'node:zlib';
+import {promisify} from 'node:util';
 import {transcriptButtonId} from './transcripts.js';
 import {safeLog,redact} from './security.js';
 const opening=new Set();let timer,stopping=false;
+const compress=promisify(gzip);
 const staff=member=>isOwner(member?.user?.id)||member?.roles?.includes(config.staffRole)||!!(BigInt(member?.permissions||0)&(8n|32n));
 const sig=value=>createHmac('sha256',store.key).update(`${config.guildId}:replay:${value}`).digest('base64url').slice(0,22);
 const topic=r=>{const value=`${r.ticketId}:${r.actor}:${r.expires}`;return `lithium-replay:${value}:${sig(value)}`;};
@@ -39,7 +42,7 @@ export function replayBodies(message){
   embeds:[{footer:{text:`Originally sent: ${String(message.timestamp||'unknown')}${message.editedTimestamp?' · edited':''}${parts.length>1?` · part ${n+1}/${parts.length}`:''}`}},
    ...(n===0?(message.attachments||[]).filter(a=>/^image\//.test(a.contentType||'')&&cdn(a.url)).slice(0,9).map(a=>({image:{url:cdn(a.url)}})):[]) ]}));
 }
-export async function handleTranscriptView(rest,i,load=loadTranscript){
+export async function handleTranscriptView(rest,i,load=loadTranscript,loadText=loadTranscriptText){
  if(i.type!==3||!i.data?.custom_id?.startsWith('transcript:'))return false;
  if(i.guild_id!==config.guildId||!staff(i.member)){await reply(rest,i,'Only support staff and the bot owner can view transcripts.');return true;}
  const actor=i.member.user.id,id=i.channel?.id??i.channel_id;
@@ -47,9 +50,21 @@ export async function handleTranscriptView(rest,i,load=loadTranscript){
   const r=store.data.transcriptViews?.[id];if(!r||r.actor!==actor&&!isOwner(actor)){await reply(rest,i,'Only the viewer or bot owner can close this replay.');return true;}
   await rest.post(Routes.interactionCallback(i.id,i.token),{body:{type:5,data:{flags:64}}});await removeView(rest,id,r);await finish(rest,i,'Transcript view closed. The GitHub archive is unchanged.');return true;
  }
- const ticketId=i.data.custom_id.split(':')[2];
- if(!/^[a-f0-9]{16}$/.test(ticketId)||i.data.custom_id!==transcriptButtonId(ticketId)){await reply(rest,i,'This transcript button is invalid or belongs to an old installation.');return true;}
+ const [,action,ticketId]=i.data.custom_id.split(':');
+ if(!['view','download'].includes(action)||!/^[a-f0-9]{16}$/.test(ticketId)||i.data.custom_id!==transcriptButtonId(ticketId,action)){await reply(rest,i,'This transcript button is invalid or belongs to an old installation.');return true;}
  await rest.post(Routes.interactionCallback(i.id,i.token),{body:{type:5,data:{flags:64}}});
+ if(action==='download'){
+  if(stopping||opening.has(actor)||opening.size>=3){await finish(rest,i,'A transcript is already opening. Please wait.');return true;}
+  opening.add(actor);
+  try{
+   let data=await loadText(ticketId);if(!Buffer.isBuffer(data)||data.length>64_000_000)throw new Error('Invalid archive');
+   const limit=Math.min(Number(i.attachment_size_limit)||8_000_000,8_000_000);let name=`ticket-${ticketId}.txt`;
+   if(data.length>limit){data=await compress(data);name+='.gz';}
+   if(data.length>limit)throw new Error('Download exceeds Discord attachment limit');
+   await rest.patch(Routes.webhookMessage(config.appId,i.token),{body:{content:'Your transcript download is ready.',attachments:[{id:0,filename:name}],allowed_mentions:allowed},files:[{name,data}]});
+  }catch(e){safeLog('[transcript-download]',e);await finish(rest,i,'Could not prepare the download. The archive is retained; try again or ask the bot owner if it exceeds Discord’s attachment limit.');}
+  finally{opening.delete(actor);}return true;
+ }
  if(stopping||opening.has(actor)){await finish(rest,i,'A transcript is already opening. Please wait.');return true;}
  opening.add(actor);let channel,webhook;
  try{

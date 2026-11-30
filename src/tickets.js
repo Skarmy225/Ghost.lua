@@ -6,14 +6,15 @@ import { accountSummary } from './account.js';
 import { store, isOwner, reserveAiCall } from './settings.js';
 import { safeLog, signTicket, matches, redact } from './security.js';
 import { describeAttachments } from './attachments.js';
-import { archiveTranscript } from './transcripts.js';
-import { FLAGS, STYLE, GREY, BLURPLE, text, sep, row, card, v2, v2Private, notice, ts, textsOf, ticketButtons, ticketModal, field, PROBLEMS, supportPanel } from './ui.js';
+import { archiveTranscript, privateLogChannel } from './transcripts.js';
+import { FLAGS, card, v2Private, notice, textsOf, ticketPanel, ticketModal, field, PROBLEMS, supportPanel, supportPanelFiles } from './ui.js';
 
-let rest, botId = '', stopping = false;
+let rest, archive=archiveTranscript, botId = '', stopping = false;
 const aiOperations = new Set();
-export function initTickets(r) { rest = r; }
+export function initTickets(r,archiveFn=archiveTranscript) { rest = r;archive=archiveFn; }
 export function setBotUser(id) { botId = id; }
 const channels = new Set(), opening = new Set(), closing = new Set(), busy = new Set(), pending = new Map();
+const controls=new Set();
 const topicText = (id, t) => `lithium-ticket:${t.owner}:${signTicket(store.key, config.guildId, id, t.owner)}`;
 export function rememberChannel(ch) {
   if (!ch?.id || ch.guild_id && ch.guild_id !== config.guildId) return;
@@ -36,7 +37,7 @@ export async function recoverTicket(id) {
   if (t.originalOverwrites) body.permission_overwrites=t.originalOverwrites;
   const restored=await rest.patch(Routes.channel(id),{body});
   t.closing=false;delete t.originalOverwrites;await store.save();rememberChannel(restored);
-  await post(id,[text('Ticket recovered. Staff will help here.'),ticketButtons(false)]);
+  delete t.closeConfirmation;t.panelError='Ticket recovered. Staff will help here.';await store.save();await refreshTicketPanel(id,t);
 }
 async function ticketOf(id) {
   const t = store.data.tickets[id]; if (!t) return null;
@@ -64,14 +65,24 @@ async function staffMessage(m) {
 const reply = (i, children) => rest.post(Routes.interactionCallback(i.id, i.token), {body: {type: 4, data: {...v2Private(children), allowed_mentions: {parse: []}}}});
 const defer = i => rest.post(Routes.interactionCallback(i.id, i.token), {body: {type: 5, data: {flags: 64}}});
 const finish = (i, children) => rest.patch(Routes.webhookMessage(config.appId, i.token), {body: {flags: FLAGS.V2, components: [card(children)], allowed_mentions: {parse: []}}});
-const post = (id, children, accent = BLURPLE, mentions = {}) => rest.post(Routes.channelMessages(id), {body: {...v2(children, accent), allowed_mentions: {parse: [], ...mentions}}});
+const refreshTicketPanel=(id,t)=>rest.patch(Routes.channelMessage(id,t.headerId),{body:{...ticketPanel(t),allowed_mentions:{parse:[]}}});
+async function requestStaff(id,t){
+  await setAi(id,t,false);
+  if(!t.staffNotified){
+    if(!config.staffRole)throw new Error('Staff role missing');
+    await privateLogChannel(rest,id);
+    await rest.post(Routes.channelMessages(config.logChannel),{body:{content:`<@&${config.staffRole}> Support requested in <#${id}>.`,nonce:`staff-${id}`,enforce_nonce:true,allowed_mentions:{parse:[],roles:[config.staffRole]}}});
+    t.staffNotified=Date.now();
+  }
+  delete t.panelError;delete t.closeConfirmation;await store.save();
+}
 
 export async function onInteraction(i) {
   const user = i.member?.user; if (!user || i.guild_id !== config.guildId) return;
   if (i.type === 2 && i.data?.name === 'panel') {
     if (!isOwner(user.id)) return reply(i, notice('Owner only', 'Only the bot owner can post panels.'));
     await defer(i);
-    await rest.post(Routes.channelMessages(i.channel?.id ?? i.channel_id), {body: {...supportPanel(), allowed_mentions: {parse: []}}});
+    await rest.post(Routes.channelMessages(i.channel?.id ?? i.channel_id), {body: {...supportPanel(), allowed_mentions: {parse: []}},files:supportPanelFiles()});
     return finish(i, notice('Panel posted', 'Customers can open tickets here.'));
   }
   if(i.type===3&&i.data?.custom_id==='support:open') {
@@ -87,21 +98,36 @@ export async function onInteraction(i) {
     catch (e) { safeLog('[open]', e); return finish(i, notice('Ticket setup failed', 'If a ticket was created, staff can recover or close it. Please contact staff.')); }
     finally { opening.delete(user.id); }
   }
-  if (i.type === 3 && ['support:human', 'support:close', 'support:close-yes'].includes(i.data?.custom_id)) {
-    await defer(i); const id = i.channel?.id ?? i.channel_id; const t = await ticketOf(id);
-    if (!t || t.owner !== user.id && !isStaff(i.member)) return finish(i, notice('Not allowed', 'Only this ticket owner or staff can use this action.'));
-    if (i.data.custom_id === 'support:human') {
-      await setAi(id, t, false);
-      await post(id, [text(`A person will take over. ${config.staffRole ? `<@&${config.staffRole}>` : ''}`)], BLURPLE, {roles: config.staffRole ? [config.staffRole] : []});
-      return finish(i, notice('AI stopped', 'Staff have been notified.'));
-    }
-    if (i.data.custom_id === 'support:close') return finish(i, [text('### Close this ticket?\nThe channel is deleted only after the transcript is uploaded.'), row([{label: 'Yes, close it', id: 'support:close-yes', style: STYLE.DANGER}])]);
-    if (closing.has(id)) return finish(i, notice('Already closing', 'Please wait.'));
-    closing.add(id);
-    await finish(i, notice('Archiving', 'The channel stays open if saving the transcript fails.'));
-    try { await closeTicket(id, t, user.id, discordName(user)); }
-    catch (e) { safeLog('[close]', e); await post(id, [text('Ticket kept open: archiving or deletion failed. Staff should check the private log channel and retry.')], GREY); }
-    finally { closing.delete(id); }
+  const action=i.data?.custom_id;
+  if (i.type === 3 && (['support:human','support:close','support:close-cancel'].includes(action)||action?.startsWith('support:close-yes'))) {
+    const id=i.channel?.id??i.channel_id,t=store.data.tickets[id];
+    if(!t||(t.owner!==user.id&&!isStaff(i.member))||!t.headerId||i.message?.id!==t.headerId)return reply(i,notice('Not allowed','Use the controls in this ticket’s original panel. Only its owner or staff can use them.'));
+    // Acknowledge the button without creating an ephemeral or public response message.
+    await rest.post(Routes.interactionCallback(i.id,i.token),{body:{type:6}});
+    if(controls.has(id)||closing.has(id)||t.closing)return;
+    controls.add(id);
+    try{
+      if(await ticketOf(id)!==t)return;
+      if(action==='support:human'){
+        try{await requestStaff(id,t);}catch(e){safeLog('[staff-request]',e);t.panelError='Could not notify staff. Please try Request staff again.';await store.save();}
+        return await refreshTicketPanel(id,t);
+      }
+      if(action==='support:close'){
+        t.closeConfirmation={actor:user.id,expires:Date.now()+120000,nonce:randomBytes(8).toString('hex')};delete t.panelError;await store.save();return await refreshTicketPanel(id,t);
+      }
+      const confirmation=t.closeConfirmation;
+      if(!confirmation||confirmation.actor!==user.id)return;
+      if(action==='support:close-cancel'){delete t.closeConfirmation;await store.save();return await refreshTicketPanel(id,t);}
+      if(action!==`support:close-yes:${confirmation.nonce}`||confirmation.expires<Date.now()){
+        if(confirmation.expires<Date.now()){delete t.closeConfirmation;await store.save();await refreshTicketPanel(id,t);}return;
+      }
+      closing.add(id);t.closing=true;delete t.closeConfirmation;delete t.panelError;await store.save();
+      try{
+        await refreshTicketPanel(id,t); // Disable both controls; no new archiving message.
+        await closeTicket(id,t,user.id,discordName(user));
+      }catch(e){safeLog('[close]',e);t.closing=false;t.panelError='Ticket kept open: the transcript could not be saved or the channel could not be deleted. Staff can check and retry.';await store.save();await refreshTicketPanel(id,t);}
+      finally{closing.delete(id);}
+    }finally{controls.delete(id);}
   }
 }
 
@@ -132,9 +158,7 @@ async function openTicket(i, user) {
   const t = {ticketId:randomBytes(8).toString('hex'),ownerName:discordName(user),owner: user.id, ai: config.aiEnabled && !!config.aiKey, consent: true, share: false, aiCalls: 0, generation: 0, created: now, initialText:`Issue: ${PROBLEMS[kind].label}${details?'\n'+redact(details):''}`, headerId: null};
   store.data.tickets[channel.id] = t; await store.save();
   channel = await rest.patch(Routes.channel(channel.id), {body: {topic: topicText(channel.id, t)}}); rememberChannel(channel);
-  const header = [text(`## Support ticket\nOpened by <@${user.id}> ${ts(new Date())}`), sep(),
-    text(`**${PROBLEMS[kind].label}**${details?'\n'+redact(details):''}`), text(t.ai ? 'Tell us more here whenever you are ready.' : 'AI is unavailable right now. You can ask for a person below.'), ticketButtons(t.ai)];
-  const message = await rest.post(Routes.channelMessages(channel.id), {body: {flags: FLAGS.V2, components: [card(header)], allowed_mentions: {parse: []}}});
+  const message = await rest.post(Routes.channelMessages(channel.id), {body: {...ticketPanel(t), allowed_mentions: {parse: []}}});
   t.headerId = message.id; await store.save();
   // Wait for the customer's message; never generate an answer just for opening a ticket.
   return notice('Ticket opened', `<#${channel.id}> is visible to you, staff and server administrators.`);
@@ -164,13 +188,12 @@ export async function runAnswer(id) {
     if (convo.at(-1)?.role !== 'user') return;
     if (!t.ai || t.closing || stopping || !config.aiEnabled || (t.generation || 0) !== generation || (config.revision || 0) !== revision) return;
     if (!await reserveAiCall(t)) {
-      await setAi(id, t, false);
-      await post(id, [text(`AI limit reached. <@&${config.staffRole}> please take over.`), ticketButtons(false)], BLURPLE, {roles:[config.staffRole]}); return;
+      await requestStaff(id,t).catch(e=>{safeLog('[staff-request]',e);t.panelError='AI limit reached. Please use Request staff.';});await store.save();await refreshTicketPanel(id,t);return;
     }
     const answer = await askAI(convo, t.share ? await accountSummary(t.owner) : null);
     const current = await ticketOf(id);
     if (stopping || !current?.ai || current.closing || !config.aiEnabled || (current.generation || 0) !== generation || (config.revision || 0) !== revision) return;
-    if (!answer) { await setAi(id, t, false); await post(id, [text(`AI unavailable. <@&${config.staffRole}> please take over.`), ticketButtons(false)], BLURPLE, {roles:[config.staffRole]}); return; }
+    if (!answer) {await requestStaff(id,t).catch(e=>{safeLog('[staff-request]',e);t.panelError='AI is unavailable. Please use Request staff.';});await store.save();await refreshTicketPanel(id,t);return;}
     await rest.post(Routes.channelMessages(id),{body:{content:redact(answer).slice(0,1900),allowed_mentions:{parse:[]}}});
   } finally { clearInterval(typing); busy.delete(id); }
 }
@@ -205,7 +228,7 @@ async function closeTicket(id,t,actor,actorName) {
     const frozen = original.map(p => p.id === botId ? p : {...p, allow:String(BigInt(p.allow) & ~SEND), deny:String(BigInt(p.deny) | SEND)});
     await rest.patch(Routes.channel(id), {body:{permission_overwrites:frozen}});
     const latest = await rest.get(Routes.channelMessages(id),{query:new URLSearchParams({limit:'1'})});
-    await archiveTranscript(rest,id,t.owner,actor,{ticketId:t.ticketId,ownerName:t.ownerName,actorName});
+    await archive(rest,id,t.owner,actor,{ticketId:t.ticketId,ownerName:t.ownerName,actorName});
     const after = await rest.get(Routes.channelMessages(id),{query:new URLSearchParams({limit:'1'})});
     if (!latest.length || latest[0].id !== after[0]?.id) throw new Error('Ticket changed during archiving; retry');
     await rest.delete(Routes.channel(id),{reason:'Ticket archived and closed'}); forgetChannel(id); await store.save();

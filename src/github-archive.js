@@ -43,7 +43,11 @@ export function loadTranscript(ticketId){
  if(!/^[a-f0-9]{16}$/.test(ticketId))return Promise.reject(new Error('Invalid ticket reference'));
  const work=queue.then(()=>readArchive(ticketId));queue=work.catch(()=>{});return work;
 }
-async function readArchive(ticketId){
+export function loadTranscriptText(ticketId){
+ if(!/^[a-f0-9]{16}$/.test(ticketId))return Promise.reject(new Error('Invalid ticket reference'));
+ const work=queue.then(()=>readArchive(ticketId,true));queue=work.catch(()=>{});return work;
+}
+async function readArchive(ticketId,textOnly=false){
  const folder=await mkdtemp(join(tmpdir(),'lithium-read-'));
  try{
   const key=await readFile('/run/lithium/github-archive-key','utf8');await writeFile(join(folder,'key'),key,{mode:0o600});
@@ -51,6 +55,7 @@ async function readArchive(ticketId){
   const env={...process.env,GIT_TERMINAL_PROMPT:'0',GIT_SSH_COMMAND:`ssh -i '${join(folder,'key')}' -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile='${join(folder,'hosts')}'`};
   const git=(...args)=>exec('git',['-c','core.hooksPath=/dev/null',...args],{cwd:folder,env,timeout:60000,maxBuffer:16384});
   await git('init','--quiet');await git('remote','add','origin',`git@github.com:${archiveRepo}.git`);await git('fetch','--quiet','--depth=1','origin',archiveBranch);await git('checkout','--quiet','-B',archiveBranch,'FETCH_HEAD');
+  if(textOnly){const bytes=await readFile(join(folder,`ticket-${ticketId}.txt`));if(bytes.length>64_000_000)throw new Error('Archive too large');return bytes;}
   let bytes;try{bytes=await readFile(join(folder,`ticket-${ticketId}.json`));}catch(e){if(e.code!=='ENOENT')throw e;const text=await readFile(join(folder,`ticket-${ticketId}.txt`),'utf8');if(Buffer.byteLength(text)>64_000_000)throw new Error('Archive too large');return legacySnapshot(text,ticketId);}if(bytes.length>64_000_000)throw new Error('Archive too large');
   const snapshot=JSON.parse(bytes.toString('utf8'));
   if(snapshot.version!==1||snapshot.ticketId!==ticketId||!Array.isArray(snapshot.messages)||snapshot.messages.length>10000)throw new Error('Invalid archive');

@@ -21,10 +21,7 @@ export async function* messagePages(rest, channel) {
 const nameOf=u=>u?.username?`${u.global_name?u.global_name+' (@':'@'}${u.username}${u.discriminator&&u.discriminator!=='0'?'#'+u.discriminator:''}${u.global_name?')':''}`:'Unknown user';
 const clean=value=>String(value).replace(/[\r\n]/g,' ').slice(0,120);
 export async function archiveTranscript(rest,channel,owner,actor,metadata={},publish=publishTranscript) {
-  if(!config.logChannel||config.logChannel===channel)throw new Error('Configure a separate private log channel');
-  const log=await rest.get(Routes.channel(config.logChannel));
-  if(log.guild_id!==config.guildId||log.type!==0||!log.permission_overwrites?.some(p=>p.id===config.guildId&&(BigInt(p.deny)&1024n)))throw new Error('Private log channel required');
-  if(log.permission_overwrites?.some(p=>(BigInt(p.allow)&1024n)&&![config.staffRole,config.appId,...config.ownerIds].includes(p.id)))throw new Error('Unexpected log channel reader');
+  await privateLogChannel(rest,channel);
   const source=await rest.get(Routes.channel(channel));
   if(!source.permission_overwrites?.some(p=>p.id===config.appId&&(BigInt(p.allow)&65536n)))throw new Error('Cannot verify transcript read permission');
   const ticketId=metadata.ticketId||randomBytes(8).toString('hex');
@@ -43,13 +40,26 @@ export async function archiveTranscript(rest,channel,owner,actor,metadata={},pub
   if(Buffer.byteLength(JSON.stringify(snapshot))>64_000_000)throw new Error('Replay archive exceeds 64 MB; ticket retained');
   const url=await publish(ticketId,content,snapshot);
   if(!/^https:\/\/github\.com\/Skarmy225\/Ghost\.lua\/blob\/lithium-transcripts\/ticket-[a-f0-9]{16}\.txt$/.test(url))throw new Error('Invalid archive link');
-  await rest.post(Routes.channelMessages(config.logChannel),{body:{content:`ticket: ${ticketId}\nowner: ${clean(ownerName)}\nclosed by: ${clean(actorName)}\ndownload: ${url}`,components:[{type:1,components:[{type:2,style:1,label:'View transcript',custom_id:transcriptButtonId(ticketId)}]}],allowed_mentions:{parse:[]}}});
+  await rest.post(Routes.channelMessages(config.logChannel),{body:transcriptLog(ticketId,ownerName,actorName)});
   return {ticketId,url};
 }
-
-export function transcriptButtonId(ticketId){
- const signature=createHmac('sha256',store.key).update(`${config.guildId}:transcript:${ticketId}`).digest('base64url').slice(0,22);
- return `transcript:view:${ticketId}:${signature}`;
+export async function privateLogChannel(rest,channel) {
+  if(!config.logChannel||config.logChannel===channel)throw new Error('Configure a separate private log channel');
+  const log=await rest.get(Routes.channel(config.logChannel));
+  if(log.guild_id!==config.guildId||log.type!==0||!log.permission_overwrites?.some(p=>p.id===config.guildId&&(BigInt(p.deny)&1024n)))throw new Error('Private log channel required');
+  if(log.permission_overwrites?.some(p=>(BigInt(p.allow)&1024n)&&![config.staffRole,config.appId,...config.ownerIds].includes(p.id)))throw new Error('Unexpected log channel reader');
+  return log;
+}
+export function transcriptLog(ticketId,ownerName,actorName){
+ return {content:`ticket: ${ticketId} · owner: ${clean(ownerName)} · closed by: ${clean(actorName)}`,components:[{type:1,components:[
+  {type:2,style:1,label:'View transcript',custom_id:transcriptButtonId(ticketId)},
+  {type:2,style:2,label:'Download',custom_id:transcriptButtonId(ticketId,'download')},
+ ]}],allowed_mentions:{parse:[]}};
+}
+export function transcriptButtonId(ticketId,action='view'){
+ if(!['view','download'].includes(action))throw new Error('Invalid transcript action');
+ const signature=createHmac('sha256',store.key).update(`${config.guildId}:transcript:${ticketId}${action==='download'?':download':''}`).digest('base64url').slice(0,22);
+ return `transcript:${action}:${ticketId}:${signature}`;
 }
 function snapshotMessage(m){
  const author=m.author||{};

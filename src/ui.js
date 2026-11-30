@@ -1,5 +1,6 @@
 // Components V2 building blocks (plain Discord JSON, no builders needed).
 import { config } from "./config.js";
+import { readFileSync } from 'node:fs';
 
 export const FLAGS = { EPHEMERAL: 1 << 6, V2: 1 << 15 };
 export const STYLE = { PRIMARY: 1, SECONDARY: 2, SUCCESS: 3, DANGER: 4, LINK: 5 };
@@ -42,13 +43,9 @@ export function textsOf(components = []) {
 // The panel people open tickets from
 // ---------------------------------------------------------------------------
 export function supportPanel() {
-  return v2([
-    text('# Need help?'),
-    row([{label:'Open ticket',id:'support:open',style:STYLE.PRIMARY}]),
-    text('Opening a ticket contacts our support team directly. Please use tickets only for product or account problems. AI helps first; you can ask for a person at any time.'),
-    text('-# Ticket messages are processed by DeepSeek for AI support and visible to staff.'),
-  ]);
+  return JSON.parse(readFileSync(new URL('../assets/panel.json',import.meta.url),'utf8'));
 }
+export const supportPanelFiles=()=>[{name:'support-banner.png',data:readFileSync(new URL('../assets/support-banner.png',import.meta.url))}];
 export const PROBLEMS={
   app:{label:'App or launch problem'},
   key:{label:'Key or account problem'},
@@ -62,7 +59,18 @@ export function ticketModal(){return {custom_id:'support:form',title:'Open a tic
 export function field(data,name){return data?.components?.flatMap(c=>[c.component,...(c.components||[])]).find(c=>c?.custom_id===name);}
 
 /** Human help stays available, including when no AI key is configured. */
-export const ticketButtons = (aiOn) => row([
-  { label: "Talk to a human", id: "support:human", emoji: "🙋", disabled: false },
-  { label: "Close ticket", id: "support:close", style: STYLE.DANGER, emoji: "🔒" },
+export const ticketButtons = (aiOn, state={}) => row([
+  { label: "Request staff", id: "support:human", emoji: "🙋", disabled: !!(state.closing||state.staffNotified) },
+  { label: "Close ticket", id: "support:close", style: STYLE.DANGER, emoji: "🔒", disabled: !!state.closing },
 ]);
+
+export function ticketPanel(t) {
+  const children=[text(`## Support ticket\nOpened by <@${t.owner}> ${ts(t.created||new Date())}`),sep(),text(t.initialText||'Support request'),ticketButtons(t.ai,t)];
+  if(t.staffNotified)children.push(text(`Staff has been notified${config.staffRole?` · <@&${config.staffRole}>`:''}.`));
+  if(t.panelError)children.push(text(t.panelError));
+  if(t.closeConfirmation&&!t.closing)children.push(text('Close this ticket? It will be deleted only after the transcript is saved.'),row([
+    {label:'Confirm close',id:`support:close-yes:${t.closeConfirmation.nonce}`,style:STYLE.DANGER},
+    {label:'Cancel',id:'support:close-cancel'},
+  ]));
+  return v2(children);
+}

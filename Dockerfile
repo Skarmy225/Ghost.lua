@@ -6,6 +6,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts && mkdir -p /data && chown node:node /data
 COPY --chown=node:node src ./src
 COPY --chown=node:node knowledge.md ./
+COPY --chown=node:node assets ./assets
 USER node:node
 EXPOSE 8080
 CMD ["node", "src/index.js"]

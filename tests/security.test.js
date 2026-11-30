@@ -95,7 +95,7 @@ test('transcript refuses public log channels and propagates upload failures',asy
 });
 test('close keeps ticket and restores permission overwrites if transcript upload fails',async()=>{
   config.staffRole=staff;config.logChannel=logs;
-  const t={owner:customer,ai:true,generation:0};store.data.tickets[channel]=t;let deleted=false,patches=0;
+  const t={owner:customer,ai:true,generation:0,headerId:'header'};store.data.tickets[channel]=t;let deleted=false,patches=0;
   const topic=`lithium-ticket:${customer}:${signTicket(store.key,config.guildId,channel,customer)}`;
   const source={id:channel,guild_id:config.guildId,topic,permission_overwrites:[{id:config.appId,allow:'68608',deny:'0'}]};
   const fake={get:async(route,o)=>{
@@ -104,8 +104,10 @@ test('close keeps ticket and restores permission overwrites if transcript upload
     if(route.endsWith('/messages'))return o.query.get('before')?[]:[{id:'first',content:'hello',author:{id:customer}}];
     throw new Error('Unexpected read');
   },post:async(route)=>{if(route===`/channels/${logs}/messages`)throw new Error('No upload');return {id:'response'};},patch:async(route)=>{if(route===`/channels/${channel}`)patches++;return source;},delete:async()=>{deleted=true;}};
-  tickets.initTickets(fake);tickets.setBotUser(config.appId);
-  await tickets.onInteraction({type:3,id:'i',token:'fake',guild_id:config.guildId,channel_id:channel,member:{user:{id:customer}},data:{custom_id:'support:close-yes'}});
+  tickets.initTickets(fake,async()=>{throw new Error('Archive test failure');});tickets.setBotUser(config.appId);
+  const click={type:3,id:'i',token:'fake',guild_id:config.guildId,channel_id:channel,message:{id:'header'},member:{user:{id:customer}},data:{custom_id:'support:close'}};
+  await tickets.onInteraction(click);
+  await tickets.onInteraction({...click,data:{custom_id:`support:close-yes:${t.closeConfirmation.nonce}`}});
   assert.equal(deleted,false);assert.ok(store.data.tickets[channel]);assert.equal(t.ai,false);assert.equal(patches,2);delete store.data.tickets[channel];
 });
 test('simple issue form creates one private AI ticket without an automatic opening answer',async()=>{
@@ -131,10 +133,10 @@ test('simple issue form creates one private AI ticket without an automatic openi
     await tickets.onInteraction({...click,id:'i3'});assert.equal(created,1);
   } finally {globalThis.fetch=original;}
 });
-test('support panel keeps its title and contains one Open ticket button with the description below',async()=>{
-  const {supportPanel,textsOf}=await import('../src/ui.js');const panel=supportPanel();
+test('support panel uses the supplied banner design with Open ticket, Dashboard and Docs',async()=>{
+  const {supportPanel,supportPanelFiles,textsOf}=await import('../src/ui.js');const panel=supportPanel();
   assert.match(textsOf(panel.components).join(' '),/DeepSeek/);
-  const buttons=panel.components[0].components.find(c=>c.type===1).components;assert.equal(buttons.length,1);assert.equal(buttons[0].label,'Open ticket');assert.equal(buttons[0].custom_id,'support:open');
+  const buttons=panel.components[0].components.find(c=>c.type===1).components;assert.deepEqual(buttons.map(b=>b.label),['Open ticket','Dashboard','Docs']);assert.equal(buttons[0].custom_id,'support:open');assert.equal(panel.components[0].components[0].items[0].media.url,'attachment://support-banner.png');assert.ok(supportPanelFiles()[0].data.length>200000);assert.match(textsOf(panel.components).join(' '),/Request staff/);
 });
 
 test('notes refresh per answer; provider error content is not returned; redirect following is disabled',async()=>{
@@ -229,7 +231,7 @@ test('deleted profiles cannot be resurrected from legacy credentials during star
   initializeProfiles();assert.equal(listProfiles().length,0);assert.equal(config.aiKey,'');assert.ok(!('aiKey' in store.data.settings));
 });
 
-test('GitHub archive logs exactly four lines with usernames, random reference and exact file link',async()=>{
+test('GitHub archive logs one line with usernames and View/Download buttons without a GitHub link',async()=>{
  let posted,published,snapshot,seen=false;const id='0123456789abcdef';
  const rest={get:async(route)=>{
   if(route===`/channels/${logs}`)return {guild_id:config.guildId,type:0,permission_overwrites:[{id:config.guildId,deny:'1024',allow:'0'}]};
@@ -238,7 +240,7 @@ test('GitHub archive logs exactly four lines with usernames, random reference an
   if(seen)return [];seen=true;return [{id:'newer',content:'Second',author:{username:'Customer'}},{id:'older',content:'First',author:{username:'Customer'}}];
  },post:async(_,o)=>{posted=o.body;}};
  await archiveTranscript(rest,channel,customer,owner,{ticketId:id},async(ref,content,record)=>{assert.equal(ref,id);published=content;snapshot=record;return `https://github.com/Skarmy225/Ghost.lua/blob/lithium-transcripts/ticket-${ref}.txt`;});
- assert.equal(posted.content.split('\n').length,4);assert.match(posted.content,/owner: Display name \(@Customer\)/);assert.match(posted.content,/closed by: Team member \(@Closer\)/);assert.ok(!posted.content.includes(owner));assert.ok(!posted.content.includes(customer));assert.ok(published.indexOf('First')<published.indexOf('Second'));
+ assert.equal(posted.content.split('\n').length,1);assert.match(posted.content,/owner: Display name \(@Customer\)/);assert.match(posted.content,/closed by: Team member \(@Closer\)/);assert.ok(!posted.content.includes(owner));assert.ok(!posted.content.includes(customer));assert.ok(published.indexOf('First')<published.indexOf('Second'));assert.ok(!posted.content.includes('github.com'));assert.deepEqual(posted.components[0].components.map(b=>b.label),['View transcript','Download']);assert.match(posted.components[0].components[1].custom_id,/^transcript:download:/);
  assert.deepEqual(posted.allowed_mentions,{parse:[]});assert.ok(!posted.attachments);assert.equal(snapshot.guildId,config.guildId);assert.deepEqual(snapshot.messages.map(m=>m.content),['First','Second']);assert.match(posted.components[0].components[0].custom_id,/^transcript:view:/);
 });
 test('Other requires a description before any channel is created',async()=>{
@@ -350,4 +352,68 @@ test('ticket AI reads only owner screenshots, preserves text and caps image cont
  };
  try{await tickets.runAnswer(channel);assert.equal(downloads,3);assert.equal(answer,'I can read the error.');const serialized=JSON.stringify(packet);assert.match(serialized,/Please read this error/);assert.match(serialized,/Opening text/);assert.ok(!serialized.includes('STAFF-PRIVATE'));assert.ok(!serialized.includes('WEBHOOK-PRIVATE'));assert.equal(packet.messages.flatMap(m=>Array.isArray(m.content)?m.content:[]).filter(p=>p.type==='image_url').length,3);assert.match(packet.messages[0].content,/Do not guess missing text/);}
  finally{globalThis.fetch=original;}
+});
+
+test('Request staff silently updates the original panel and alerts staff only once in the private log',async()=>{
+ const {textsOf}=await import('../src/ui.js');Object.assign(config,{staffRole:staff,logChannel:logs});
+ const t={owner:customer,headerId:'header',ai:true,initialText:'Issue: App problem'};store.data.tickets[channel]=t;
+ const topic=`lithium-ticket:${customer}:${signTicket(store.key,config.guildId,channel,customer)}`;
+ const posts=[],patches=[];tickets.initTickets({get:async route=>route===`/channels/${channel}`?{guild_id:config.guildId,topic}:{guild_id:config.guildId,type:0,permission_overwrites:[{id:config.guildId,deny:'1024',allow:'0'}]},post:async(route,o)=>{posts.push({route,...o});},patch:async(route,o)=>{patches.push({route,...o});}});
+ const click={type:3,id:'i',token:'fake',guild_id:config.guildId,channel_id:channel,message:{id:'header'},member:{user:{id:customer}},data:{custom_id:'support:human'}};
+ await tickets.onInteraction(click);await tickets.onInteraction(click);
+ assert.equal(t.ai,false);assert.ok(t.staffNotified);assert.equal(posts.filter(p=>p.route===`/channels/${logs}/messages`).length,1);assert.equal(posts.filter(p=>p.route===`/channels/${channel}/messages`).length,0);
+ assert.ok(posts.filter(p=>p.route.includes('/callback')).every(p=>p.body.type===6));assert.ok(patches.every(p=>p.route===`/channels/${channel}/messages/header`));
+ const panel=patches.at(-1).body.components[0].components;const buttons=panel.find(c=>c.type===1);assert.equal(buttons.components[0].label,'Request staff');assert.equal(buttons.components[0].disabled,true);assert.match(textsOf(panel.slice(panel.indexOf(buttons)+1)).join(' '),new RegExp(`Staff has been notified.*${staff}`));assert.ok(!JSON.stringify(patches).includes('AI stopped'));assert.ok(!JSON.stringify(patches).includes('Tell us more here whenever'));
+});
+
+test('staff notification failure stays in the panel, permits retry and does not claim notification succeeded',async()=>{
+ const t={owner:customer,headerId:'header',ai:true};store.data.tickets[channel]=t;let last,alerted=false;
+ const topic=`lithium-ticket:${customer}:${signTicket(store.key,config.guildId,channel,customer)}`;
+ tickets.initTickets({get:async route=>route===`/channels/${channel}`?{guild_id:config.guildId,topic}:{guild_id:config.guildId,type:0,permission_overwrites:[]},post:async(route)=>{if(route===`/channels/${logs}/messages`)alerted=true;},patch:async(_,o)=>{last=o.body;}});
+ await tickets.onInteraction({type:3,id:'i',token:'fake',guild_id:config.guildId,channel_id:channel,message:{id:'header'},member:{user:{id:customer}},data:{custom_id:'support:human'}});
+ assert.equal(alerted,false);assert.ok(!t.staffNotified);assert.equal(t.ai,false);assert.match(JSON.stringify(last),/Could not notify staff/);assert.ok(!JSON.stringify(last).includes('Staff has been notified'));assert.equal(last.components[0].components.find(c=>c.type===1).components[0].disabled,false);
+});
+
+test('close confirmation is in the original panel, actor/nonce bound, cancellable and expiring',async()=>{
+ const t={owner:customer,headerId:'header',ai:true};store.data.tickets[channel]=t;let archived=0;const edits=[],responses=[];
+ const topic=`lithium-ticket:${customer}:${signTicket(store.key,config.guildId,channel,customer)}`;
+ tickets.initTickets({get:async()=>({guild_id:config.guildId,topic}),post:async(_,o)=>responses.push(o.body),patch:async(route,o)=>edits.push({route,...o.body})},async()=>{archived++;});
+ const click={type:3,id:'i',token:'fake',guild_id:config.guildId,channel_id:channel,message:{id:'header'},member:{user:{id:customer}},data:{custom_id:'support:close'}};
+ await tickets.onInteraction({...click,data:{custom_id:'support:close-yes:forged'}});assert.equal(archived,0);
+ await tickets.onInteraction(click);const nonce=t.closeConfirmation.nonce;assert.match(JSON.stringify(edits.at(-1)),/Confirm close/);assert.ok(edits.every(e=>e.route===`/channels/${channel}/messages/header`));
+ await tickets.onInteraction({...click,member:{user:{id:owner}},data:{custom_id:`support:close-yes:${nonce}`}});assert.equal(archived,0);
+ await tickets.onInteraction({...click,data:{custom_id:'support:close-yes:forged'}});assert.equal(archived,0);
+ t.closeConfirmation.expires=Date.now()-1;await tickets.onInteraction({...click,data:{custom_id:`support:close-yes:${nonce}`}});assert.equal(archived,0);assert.ok(!t.closeConfirmation);
+ await tickets.onInteraction(click);await tickets.onInteraction({...click,data:{custom_id:'support:close-cancel'}});assert.ok(!t.closeConfirmation);assert.equal(archived,0);assert.ok(responses.every(r=>r.type===6));
+});
+
+test('close locks duplicate actions, disables controls, archives once and deletes only after saving',async()=>{
+ const t={owner:customer,headerId:'header',ai:true};store.data.tickets[channel]=t;let archived=0,deleted=0,release,entered;
+ const waiting=new Promise(r=>{entered=r;}),save=new Promise(r=>{release=r;}),posts=[],edits=[];
+ const topic=`lithium-ticket:${customer}:${signTicket(store.key,config.guildId,channel,customer)}`;
+ tickets.setBotUser(config.appId);tickets.initTickets({get:async route=>route===`/channels/${channel}`?{guild_id:config.guildId,topic,permission_overwrites:[{id:customer,allow:'68608',deny:'0'},{id:config.appId,allow:'68624',deny:'0'}]}:[{id:'unchanged'}],post:async(route,o)=>posts.push({route,...o.body}),patch:async(route,o)=>edits.push({route,...o.body}),delete:async()=>{assert.equal(archived,1);deleted++;}},async()=>{archived++;entered();await save;});
+ const click={type:3,id:'i',token:'fake',guild_id:config.guildId,channel_id:channel,message:{id:'header'},member:{user:{id:customer}},data:{custom_id:'support:close'}};
+ await tickets.onInteraction(click);const yes={...click,data:{custom_id:`support:close-yes:${t.closeConfirmation.nonce}`}};
+ const op=tickets.onInteraction(yes);await waiting;assert.equal(deleted,0);assert.equal(t.closing,true);
+ await Promise.all([tickets.onInteraction(yes),tickets.onInteraction(click),tickets.onInteraction({...click,data:{custom_id:'support:human'}})]);assert.equal(archived,1);
+ const panel=edits.findLast(e=>e.components);assert.ok(panel.components[0].components.find(c=>c.type===1).components.every(b=>b.disabled));assert.ok(!JSON.stringify(posts).includes('Archiving'));assert.ok(posts.every(p=>p.type===6));
+ release();await op;assert.equal(deleted,1);assert.ok(!store.data.tickets[channel]);
+});
+
+test('Download is signed and staff only, returns a private exact file and compresses larger transcripts',async()=>{
+ const {handleTranscriptView}=await import('../src/transcript-view.js'),{transcriptButtonId}=await import('../src/transcripts.js'),{gunzipSync}=await import('node:zlib');
+ const ref='1234567890abcdef',bytes=Buffer.from('Customer transcript\n'.repeat(100));let loads=0,last,ack;
+ const rest={post:async(_,o)=>{ack=o.body;},patch:async(_,o)=>{last=o;}};
+ const click={type:3,id:'i',token:'fake',guild_id:config.guildId,channel_id:logs,member:{user:{id:owner}},data:{custom_id:transcriptButtonId(ref,'download')}};
+ const load=async()=>{loads++;return bytes;};
+ await handleTranscriptView(rest,{...click,member:{user:{id:customer}}},undefined,load);assert.equal(loads,0);
+ await handleTranscriptView(rest,{...click,data:{custom_id:transcriptButtonId(ref).replace(':view:',':download:')}},undefined,load);assert.equal(loads,0);
+ await handleTranscriptView(rest,click,undefined,load);assert.equal(ack.type,5);assert.equal(ack.data.flags,64);assert.deepEqual(last.files[0].data,bytes);assert.equal(last.files[0].name,`ticket-${ref}.txt`);assert.ok(!JSON.stringify(last.body).includes('github.com'));
+ await handleTranscriptView(rest,{...click,attachment_size_limit:200},undefined,load);assert.equal(last.files[0].name,`ticket-${ref}.txt.gz`);assert.deepEqual(gunzipSync(last.files[0].data),bytes);
+});
+
+test('/panel attaches the supplied banner only after an explicit owner command',async()=>{
+ const posts=[];tickets.initTickets({post:async(route,o)=>{posts.push({route,...o});},patch:async()=>{}});
+ await tickets.onInteraction({type:2,id:'i',token:'fake',guild_id:config.guildId,channel_id:channel,member:{user:{id:owner}},data:{name:'panel'}});
+ const published=posts.filter(p=>p.route===`/channels/${channel}/messages`);assert.equal(published.length,1);assert.equal(published[0].files[0].name,'support-banner.png');assert.equal(published[0].body.attachments[0].filename,'support-banner.png');
 });

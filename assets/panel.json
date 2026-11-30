@@ -1,0 +1,28 @@
+{
+  "flags": 32768,
+  "attachments": [{ "id": 0, "filename": "support-banner.png" }],
+  "components": [
+    {
+      "type": 17,
+      "accent_color": 14099005,
+      "components": [
+        { "type": 12, "items": [{ "media": { "url": "attachment://support-banner.png" }, "description": "Lithium Support" }] },
+        { "type": 10, "content": "## 🎫 Need help?\nOpen a private ticket. Our AI replies in seconds, and a real person takes over whenever you want." },
+        { "type": 14, "divider": true, "spacing": 1 },
+        { "type": 10, "content": "**How it works**\n`1` Pick your problem and describe it\n`2` Send your message or screenshot for AI help\n`3` Press **Request staff** anytime for a human" },
+        { "type": 14, "divider": true, "spacing": 1 },
+        { "type": 10, "content": "**Tickets are for**\n🔑 Keys, plans & payments\n⚡ Executor crashes or errors\n👤 Account, HWID & Discord role" },
+        {
+          "type": 1,
+          "components": [
+            { "type": 2, "style": 1, "label": "Open ticket", "emoji": { "name": "🎫" }, "custom_id": "support:open" },
+            { "type": 2, "style": 5, "label": "Dashboard", "emoji": { "name": "🌐" }, "url": "https://lithium-exec.com/dashboard" },
+            { "type": 2, "style": 5, "label": "Docs", "emoji": { "name": "📖" }, "url": "https://lithium-exec.com/docs" }
+          ]
+        },
+        { "type": 14, "divider": true, "spacing": 1 },
+        { "type": 10, "content": "-# 🔒 Only you and staff can see your ticket · Messages are processed by DeepSeek for AI replies" }
+      ]
+    }
+  ]
+}
