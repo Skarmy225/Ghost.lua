@@ -69,7 +69,10 @@ export function field(data,name){return data?.components?.flatMap(c=>[c.componen
 export const ticketUsesAi=t=>config.ticketAiEnabled!==false&&t.aiMode!==false;
 export const ticketButtons = (aiOn, state={}) => row([
   ...(ticketUsesAi(state)?[{ label: "Request staff", id: "support:human", emoji: "🙋", disabled: !!(state.closing||state.staffNotified) }]:[]),
-  { label: "Close ticket", id: "support:close", style: STYLE.DANGER, emoji: "🔒", disabled: !!state.closing },
+  ...(state.closeConfirmation&&!state.closing?[
+    {label:'Are you sure?',id:`support:close-yes:${state.closeConfirmation.nonce}`,style:STYLE.DANGER},
+    {label:'Cancel',id:'support:close-cancel'},
+  ]:[{ label: "Close ticket", id: "support:close", style: STYLE.DANGER, emoji: "🔒", disabled: !!state.closing }]),
 ]);
 
 export function ticketPanel(t) {
@@ -77,9 +80,6 @@ export function ticketPanel(t) {
   if(t.staffNotified&&!t.silentHandoff&&ticketUsesAi(t))children.push(text(`Staff has been notified${config.staffRole?` · <@&${config.staffRole}>`:''}.`));
   if(t.panelError&&(t.panelErrorType!=='ai'||ticketUsesAi(t)))children.push(text(t.panelError));
   if(t.attachmentNotice&&ticketUsesAi(t))children.push(text(t.attachmentNotice));
-  if(t.closeConfirmation&&!t.closing)children.push(text('Close this ticket? It will be deleted only after the transcript is saved.'),row([
-    {label:'Confirm close',id:`support:close-yes:${t.closeConfirmation.nonce}`,style:STYLE.DANGER},
-    {label:'Cancel',id:'support:close-cancel'},
-  ]));
+  if(t.closeConfirmation&&!t.closing)children.push(text('Do you want to close the ticket?'));
   return v2(children);
 }

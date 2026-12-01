@@ -1,3 +1,4 @@
+import {RESOLUTION_QUESTION,confirmsResolution} from './ticket-resolution.js';
 import {recordSupportIntent} from './support-intent.js';
 import { randomBytes } from 'node:crypto';
 import { Routes } from '@discordjs/core';
@@ -52,7 +53,7 @@ async function ticketOf(id) {
 }
 async function setAi(id, t, on) {
   t.ai = on; t.generation = (t.generation || 0) + 1;
-  if (!on) { clearTimeout(pending.get(id)); pending.delete(id); }
+  if (!on) { clearTimeout(pending.get(id)); pending.delete(id);delete t.resolutionCheck; }
   await store.save();
 }
 const discordName = u => u?.username ? `${u.global_name ? u.global_name+' (@' : '@'}${u.username}${u.discriminator&&u.discriminator!=='0'?'#'+u.discriminator:''}${u.global_name?')':''}` : 'Unknown user';
@@ -170,7 +171,7 @@ export async function onInteraction(i) {
         return await refreshTicketPanel(id,t);
       }
       if(action==='support:close'){
-        t.closeConfirmation={actor:user.id,expires:Date.now()+120000,nonce:randomBytes(8).toString('hex')};delete t.panelError;delete t.panelErrorType;await store.save();return await refreshTicketPanel(id,t);
+        t.closeConfirmation={actor:user.id,expires:Date.now()+120000,nonce:randomBytes(8).toString('hex')};delete t.resolutionCheck;delete t.panelError;delete t.panelErrorType;await store.save();return await refreshTicketPanel(id,t);
       }
       const confirmation=t.closeConfirmation;
       if(!confirmation||confirmation.actor!==user.id)return;
@@ -178,14 +179,25 @@ export async function onInteraction(i) {
       if(action!==`support:close-yes:${confirmation.nonce}`||confirmation.expires<Date.now()){
         if(confirmation.expires<Date.now()){delete t.closeConfirmation;await store.save();await refreshTicketPanel(id,t);}return;
       }
-      closing.add(id);t.closing=true;delete t.closeConfirmation;delete t.panelError;await store.save();
-      try{
-        await refreshTicketPanel(id,t); // Disable both controls; no new archiving message.
-        await closeTicket(id,t,user.id,discordName(user));
-      }catch(e){safeLog('[close]',e);t.closing=false;delete t.panelErrorType;t.panelError='Ticket kept open: the transcript could not be saved or the channel could not be deleted. Staff can check and retry.';await store.save();await refreshTicketPanel(id,t);}
-      finally{closing.delete(id);}
+      await finishTicketClose(id,t,user.id,discordName(user));
     }finally{controls.delete(id);}
   }
+}
+
+async function finishTicketClose(id,t,actor,actorName,options={}){
+ if(closing.has(id)||t.closing)return;
+ closing.add(id);t.closing=true;delete t.closeConfirmation;delete t.panelError;await store.save();
+ try{
+  await refreshTicketPanel(id,t);
+  await closeTicket(id,t,actor,actorName,options);
+ }catch(e){
+  safeLog('[close]',e);t.closing=false;delete t.panelErrorType;
+  if(e.code==='RESOLUTION_CHANGED'){
+   t.ai=true;delete t.resolutionCheck;await store.save();await refreshTicketPanel(id,t);answerSoon(id);
+  }else{
+   t.panelError='Ticket kept open: the transcript could not be saved or the channel could not be deleted. Staff can check and retry.';await store.save();await refreshTicketPanel(id,t);
+  }
+ }finally{closing.delete(id);}
 }
 
 const VIEW = 1024n, SEND = 2048n, EMBED = 16384n, ATTACH = 32768n, HISTORY = 65536n, MANAGE = 16n;
@@ -222,6 +234,7 @@ export async function onMessage(m) {
   if (m.guild_id !== config.guildId || m.author?.bot || m.webhook_id || !channels.has(m.channel_id)) return;
   const t = store.data.tickets[m.channel_id]; if (!t) return;
   if (m.author.id !== t.owner) { if (await staffMessage(m)) await setAi(m.channel_id, t, false); return; }
+  if(t.resolutionCheck&&!confirmsResolution(m.content)){delete t.resolutionCheck;await store.save();}
   if (t.ai && t.aiMode!==false && config.aiEnabled) answerSoon(m.channel_id);
 }
 function answerSoon(id, delay = Math.max(4000,config.aiCooldownMs)) {
@@ -236,7 +249,7 @@ export async function runAnswer(id) {
   const typing = setInterval(() => rest.post(Routes.channelTyping(id)).catch(()=>{}), 8000);
   try {
     const t = await ticketOf(id);
-    if (!t?.ai || t.aiMode===false || t.closing || !t.consent || !config.aiEnabled || !config.aiKey) return;
+    if (!t?.ai || t.aiMode===false || t.closing || t.closeConfirmation || !t.consent || !config.aiEnabled || !config.aiKey) return;
     t.ticketId ||= randomBytes(8).toString('hex');
     const generation = t.generation || 0, revision = config.revision || 0;
     const convo = await conversation(id, t);
@@ -249,12 +262,27 @@ export async function runAnswer(id) {
       await requestStaff(id,t,{silent:true,reason:'AI reply limit reached'}).catch(e=>safeLog('[staff-request]',e));await store.save();await refreshTicketPanel(id,t);return;
     }
     t.openingAnswered=true;await store.save();
-    const isCurrent=()=>!stopping&&store.data.tickets[id]===t&&t.ai&&!t.closing&&config.aiEnabled&&(t.generation||0)===generation&&(config.revision||0)===revision;
+    let resolutionClose=null,resolutionQuestionPosted=false;
+    const isCurrent=()=>!resolutionClose&&!resolutionQuestionPosted&&!stopping&&store.data.tickets[id]===t&&t.ai&&!t.closing&&!t.closeConfirmation&&config.aiEnabled&&(t.generation||0)===generation&&(config.revision||0)===revision;
     const handoff=async(reason='Support needs staff review')=>{if(!isCurrent())return;await requestStaff(id,t,{silent:true,reason});await refreshTicketPanel(id,t);};
-    const answer = await askAI(convo, {owner:t.owner,ticketId:t.ticketId,displayName:t.ownerName,isCurrent,
+    const answer = await askAI(convo, {owner:t.owner,ticketId:t.ticketId,displayName:t.ownerName,resolutionPending:!!(t.resolutionCheck&&t.resolutionCheck.expires>Date.now()),isCurrent,
       onGuard:async reasons=>{await handoff('Automated safety check needs review: '+reasons.join(', '));},
       reportIntent:async(intent,reason)=>{if(!isCurrent())throw new Error('Ticket changed');const result=recordSupportIntent(t,convo.at(-1)?.messageId||`opening:${t.ticketId}`,intent);await store.save();if(result.handoff)await handoff(reason);return result;},
       escalate:handoff,
+      offerResolution:async()=>{
+        if(!isCurrent()||t.staffNotified||t.closeConfirmation)throw new Error('Ticket changed');
+        if(!t.resolutionCheck||t.resolutionCheck.expires<=Date.now()){
+          const question=await rest.post(Routes.channelMessages(id),{body:{content:RESOLUTION_QUESTION,flags:4096,allowed_mentions:{parse:[]}}});
+          t.resolutionCheck={question:question.id,owner:t.owner,expires:Date.now()+10*60000};await store.save();
+        }
+        resolutionQuestionPosted=true;return {awaiting_customer:true};
+      },
+      confirmResolution:async()=>{
+        if(!isCurrent()||t.staffNotified||t.closeConfirmation||controls.has(id))throw new Error('Ticket changed');
+        const check=t.resolutionCheck,latest=(await rest.get(Routes.channelMessages(id),{query:new URLSearchParams({limit:'1'})}))[0];
+        if(!check||check.owner!==t.owner||check.expires<=Date.now()||!/^\d{17,20}$/.test(check.question)||!/^\d{17,20}$/.test(latest?.id||'')||BigInt(latest.id)<=BigInt(check.question)||latest.id!==convo.at(-1)?.messageId||latest.author?.id!==t.owner||latest.author.bot||latest.webhook_id||!confirmsResolution(latest.content))return {confirmed:false,message:'Do not close. The customer has not confirmed that no further help is needed.'};
+        resolutionClose={resolutionMessageId:latest.id};return {confirmed:true};
+      },
       sendDownload:async d=>{if(!isCurrent())throw new Error('Ticket changed');await rest.post(Routes.channelMessages(id),{body:{flags:FLAGS.V2,components:[card([{type:10,content:`${d.name}${d.sha256?'\nSHA-256: `'+d.sha256+'`':''}\nLink valid for 15 minutes (external public downloads do not expire).`},{type:1,components:[{type:2,style:5,label:'Download',url:d.url}]}])],allowed_mentions:{parse:[]}}});},
       confirmHwidReset:async()=>{
         if(!isCurrent())throw new Error('Ticket changed');
@@ -265,7 +293,9 @@ export async function runAnswer(id) {
       }
     });
     const current = await ticketOf(id);
-    if (stopping || !current?.ai || current.closing || !config.aiEnabled || (current.generation || 0) !== generation || (config.revision || 0) !== revision) return;
+    if (stopping || !current?.ai || current.closing || current.closeConfirmation || !config.aiEnabled || (current.generation || 0) !== generation || (config.revision || 0) !== revision) return;
+    if(resolutionClose){await finishTicketClose(id,t,botId, 'Lithium',resolutionClose);return;}
+    if(resolutionQuestionPosted)return;
     if (!answer) {await requestStaff(id,t,{silent:true,reason:'AI response unavailable; continue support here'}).catch(e=>safeLog('[staff-request]',e));await store.save();await refreshTicketPanel(id,t);return;}
     await rest.post(Routes.channelMessages(id),{body:{content:answer.slice(0,1900),flags:4096,allowed_mentions:{parse:[]}}});
     t.lastReplyAt=Date.now();await store.save();
@@ -292,7 +322,7 @@ async function conversation(id, t) {
   const initial = {role:'user',content:t.initialText};
   return [...(t.initialText ? [initial] : []),...recent.reverse()];
 }
-async function closeTicket(id,t,actor,actorName) {
+async function closeTicket(id,t,actor,actorName,{resolutionMessageId}={}) {
   t.ticketId ||= randomBytes(8).toString('hex');
   t.closing=true; await setAi(id,t,false);
   const source = await rest.get(Routes.channel(id));
@@ -303,6 +333,7 @@ async function closeTicket(id,t,actor,actorName) {
     const frozen = original.map(p => p.id === botId ? p : {...p, allow:String(BigInt(p.allow) & ~SEND), deny:String(BigInt(p.deny) | SEND)});
     await rest.patch(Routes.channel(id), {body:{permission_overwrites:frozen}});
     const latest = await rest.get(Routes.channelMessages(id),{query:new URLSearchParams({limit:'1'})});
+    if(resolutionMessageId&&latest[0]?.id!==resolutionMessageId)throw Object.assign(new Error('Customer continued the conversation'),{code:'RESOLUTION_CHANGED'});
     await archive(rest,id,t.owner,actor,{ticketId:t.ticketId,ownerName:t.ownerName,actorName});
     const after = await rest.get(Routes.channelMessages(id),{query:new URLSearchParams({limit:'1'})});
     if (!latest.length || latest[0].id !== after[0]?.id) throw new Error('Ticket changed during archiving; retry');

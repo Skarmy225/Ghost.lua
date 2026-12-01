@@ -54,6 +54,8 @@ export function createSupportTools(ctx, options = {}) {
     tool('search_knowledge', 'Search verified Lithium support guidance.', { query: { type: 'string', minLength: 1, maxLength: 500 } }, ['query']),
     ...(downloads.length ? [tool('get_download', 'Send an approved plan-eligible download as a bot link button.', { item_id: { type: 'string', enum: downloads.map(item => item.id) } }, ['item_id'])] : []),
     tool('request_hwid_reset', 'Show an owner-only confirmation button. This does not reset a PC.'),
+    tool('offer_ticket_resolution', 'Only after the customer says the Lithium issue is resolved: ask whether they need any more assistance. Wait for a NEW customer reply; this never closes a ticket.'),
+    tool('close_resolved_ticket', 'Close only after the customer answered the bot’s saved final assistance question and explicitly confirmed no further help is needed. The server verifies their latest reply and saves the transcript first.'),
     tool('escalate_to_staff', 'Hand this ticket to staff and stop automated answers.', { reason: { type: 'string', minLength: 1, maxLength: 500 } }, ['reason']),
   ];
   const definitions = new Map(schemas.map(schema => [schema.function.name, schema.function.parameters]));
@@ -112,6 +114,10 @@ export function createSupportTools(ctx, options = {}) {
           if (typeof ctx.confirmHwidReset !== 'function') result = { available: false };
           else { await ctx.confirmHwidReset(); result = { message: 'confirm button shown' }; }
           break;
+        case 'offer_ticket_resolution':
+          result=typeof ctx.offerResolution==='function'?await ctx.offerResolution():{available:false};break;
+        case 'close_resolved_ticket':
+          result=typeof ctx.confirmResolution==='function'?await ctx.confirmResolution():{available:false};break;
         case 'escalate_to_staff':
           if (typeof ctx.escalate !== 'function') result = { available: false };
           else { await ctx.escalate(redact(args.reason)); result = { message: 'Handed to staff; automated answers stopped.' }; }

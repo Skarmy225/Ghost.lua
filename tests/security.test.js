@@ -90,6 +90,46 @@ test('automatic off-topic handoff is silent to the customer, alerts staff once a
   assert.equal(posts.filter(p=>p.route===`/channels/${logs}/messages`).length,1);assert.equal(t.silentHandoff,true);
  }finally{globalThis.fetch=original;delete store.data.tickets[channel];}
 });
+
+test('close confirmation replaces the existing close button in its original row',async()=>{
+ const {ticketPanel,textsOf}=await import('../src/ui.js');config.ticketAiEnabled=true;
+ const t={owner:customer,aiMode:true,ai:true};const before=ticketPanel(t).components[0].components.find(c=>c.type===1).components;
+ t.closeConfirmation={nonce:'confirmation',actor:customer};const panel=ticketPanel(t),rows=panel.components[0].components.filter(c=>c.type===1);
+ assert.equal(rows.length,1);assert.deepEqual(rows[0].components.map(c=>c.label),['Request staff','Are you sure?','Cancel']);
+ assert.equal(rows[0].components[before.findIndex(c=>c.label==='Close ticket')].label,'Are you sure?');
+ assert.ok(textsOf(panel.components).includes('Do you want to close the ticket?'));assert.ok(!JSON.stringify(panel).includes('It will be deleted only'));
+});
+
+test('AI resolution asks once, waits for a fresh explicit answer and archives before closing',async()=>{
+ const {RESOLUTION_QUESTION}=await import('../src/ticket-resolution.js');
+ Object.assign(config,{aiEnabled:true,ticketAiEnabled:true,aiKey:'test-key',staffRole:staff,logChannel:logs,aiDailyLimit:100,aiUserDailyLimit:30});
+ const t={ticketId:'dd1234567890abcd',owner:customer,ownerName:'Customer',headerId:'header',ai:true,aiMode:true,consent:true,aiCalls:0};store.data.tickets[channel]=t;store.data.usage={};
+ const topic=`lithium-ticket:${customer}:${signTicket(store.key,config.guildId,channel,customer)}`;let latest={id:'940000000000000001',author:{id:customer},content:'That worked, thank you'},archived=0,deleted=0,phase='offer';const posted=[];
+ const rest={get:async route=>route===`/channels/${channel}`?{guild_id:config.guildId,topic,permission_overwrites:[{id:config.appId,allow:'117776',deny:'0'},{id:customer,allow:'117760',deny:'0'}]}:[latest],post:async(route,o)=>{if(route===`/channels/${channel}/messages`)posted.push(o.body);return {id:'940000000000000002'};},patch:async()=>{},delete:async route=>{if(route===`/channels/${channel}`){assert.equal(archived,1);deleted++;}}};
+ tickets.initTickets(rest,async()=>{archived++;});tickets.setBotUser(config.appId);const original=globalThis.fetch;
+ globalThis.fetch=async(url,o)=>new Response(JSON.stringify(JSON.parse(o.body).messages.at(-1)?.role==='tool'?{choices:[{message:{content:'What else do you need help with?'}}]}:{choices:[{message:{tool_calls:[{id:'resolution',type:'function',function:{name:phase==='offer'?'offer_ticket_resolution':'close_resolved_ticket',arguments:'{}'}}]}}]}));
+ try{
+  await tickets.runAnswer(channel);assert.equal(posted.length,1);assert.equal(posted[0].content,RESOLUTION_QUESTION);assert.equal(archived,0);assert.equal(t.ai,true);assert.ok(t.resolutionCheck);
+  // The same old turn cannot confirm the bot's newly posted question.
+  phase='close';await tickets.runAnswer(channel);assert.equal(archived,0);assert.equal(deleted,0);
+  latest={id:'940000000000000003',author:{id:customer},content:'Yes, I need more help'};t.lastReplyAt=0;await tickets.runAnswer(channel);assert.equal(archived,0);assert.equal(deleted,0);
+  latest={id:'940000000000000004',author:{id:customer},content:'No thanks, everything is fixed'};t.lastReplyAt=0;await tickets.runAnswer(channel);assert.equal(archived,1);assert.equal(deleted,1);assert.ok(!store.data.tickets[channel]);
+ }finally{globalThis.fetch=original;delete store.data.tickets[channel];}
+});
+
+test('automatic close retains the ticket on archive failure or a newer customer message',async()=>{
+ const original=globalThis.fetch;
+ Object.assign(config,{aiEnabled:true,ticketAiEnabled:true,aiKey:'test-key',staffRole:staff,logChannel:logs,aiDailyLimit:100,aiUserDailyLimit:30});
+ globalThis.fetch=async()=>new Response(JSON.stringify({choices:[{message:{tool_calls:[{id:'resolution',type:'function',function:{name:'close_resolved_ticket',arguments:'{}'}}]}}]}));
+ try{for(const scenario of ['archive-failure','continued']){
+  const t={ticketId:'ee1234567890abcd',owner:customer,ownerName:'Customer',headerId:'header',ai:true,aiMode:true,consent:true,aiCalls:0,resolutionCheck:{owner:customer,question:'940000000000000002',expires:Date.now()+60000}};store.data.tickets[channel]=t;store.data.usage={};
+  const topic=`lithium-ticket:${customer}:${signTicket(store.key,config.guildId,channel,customer)}`;let latest={id:'940000000000000003',author:{id:customer},content:'No thanks'},deleted=0,archived=0;
+  tickets.initTickets({get:async route=>route===`/channels/${channel}`?{guild_id:config.guildId,topic,permission_overwrites:[{id:config.appId,allow:'117776',deny:'0'},{id:customer,allow:'117760',deny:'0'}]}:[latest],post:async()=>({id:'message'}),patch:async(route,o)=>{if(scenario==='continued'&&route===`/channels/${channel}`&&o.body.permission_overwrites[1].deny==='2048')latest={id:'940000000000000004',author:{id:customer},content:'Wait, it still does not work'};},delete:async()=>{deleted++;}},async()=>{archived++;throw new Error('Archive unavailable');});
+  tickets.setBotUser(config.appId);await tickets.runAnswer(channel);assert.equal(deleted,0);assert.equal(store.data.tickets[channel],t);assert.equal(t.closing,false);
+  if(scenario==='archive-failure'){assert.equal(archived,1);assert.match(t.panelError,/Ticket kept open/);}else{assert.equal(archived,0);assert.equal(t.ai,true);assert.ok(!t.resolutionCheck);}
+  delete store.data.tickets[channel];
+ }}finally{globalThis.fetch=original;delete store.data.tickets[channel];}
+});
 test('encrypted state survives restart; neither key nor ticket text appears on disk',async()=>{
   const path=join(dir,'roundtrip'),key=randomBytes(32).toString('base64');
   const a=new EncryptedStore(path,key,'scope');await a.init();a.data.settings.aiKey='private-value';a.data.tickets.test={initialText:'private customer text'};await a.save();await a.close();
@@ -442,7 +482,7 @@ test('close confirmation is in the original panel, actor/nonce bound, cancellabl
  tickets.initTickets({get:async()=>({guild_id:config.guildId,topic}),post:async(_,o)=>responses.push(o.body),patch:async(route,o)=>edits.push({route,...o.body})},async()=>{archived++;});
  const click={type:3,id:'i',token:'fake',guild_id:config.guildId,channel_id:channel,message:{id:'header'},member:{user:{id:customer}},data:{custom_id:'support:close'}};
  await tickets.onInteraction({...click,data:{custom_id:'support:close-yes:forged'}});assert.equal(archived,0);
- await tickets.onInteraction(click);const nonce=t.closeConfirmation.nonce;assert.match(JSON.stringify(edits.at(-1)),/Confirm close/);assert.ok(edits.every(e=>e.route===`/channels/${channel}/messages/header`));
+ await tickets.onInteraction(click);const nonce=t.closeConfirmation.nonce;assert.match(JSON.stringify(edits.at(-1)),/Are you sure\?/);assert.ok(edits.every(e=>e.route===`/channels/${channel}/messages/header`));
  await tickets.onInteraction({...click,member:{user:{id:owner}},data:{custom_id:`support:close-yes:${nonce}`}});assert.equal(archived,0);
  await tickets.onInteraction({...click,data:{custom_id:'support:close-yes:forged'}});assert.equal(archived,0);
  t.closeConfirmation.expires=Date.now()-1;await tickets.onInteraction({...click,data:{custom_id:`support:close-yes:${nonce}`}});assert.equal(archived,0);assert.ok(!t.closeConfirmation);
