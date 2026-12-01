@@ -1,6 +1,6 @@
 # Lithium Support
 
-Private Discord support tickets, DeepSeek assistance, owner-only management panels and private GitHub transcripts. This upgrade is prepared on `support-bot`, based on the working `lithium-support-replacement` branch. It has **not been deployed**, and its Supabase migration has **not been applied**.
+Private Discord support tickets, DeepSeek assistance, owner-only management panels and private GitHub transcripts. The bot source is maintained on `support-bot`. Deployment and backend readiness must be verified against the running service; source presence alone does not establish either.
 
 ## What stays the same
 
@@ -9,7 +9,7 @@ Private Discord support tickets, DeepSeek assistance, owner-only management pane
 - Functions → Ticket support contains ticket setup/settings, AI setup/settings, AI On/Off, and Knowledge / integrations → Reload knowledge. The latter replaces the spec's extra `/support reload` command to preserve the two-command requirement.
 - Ticket setup shows current selections and permission checks. AI keys remain named, encrypted, editable and hidden. Bot avatar/banner upload retains private Discord modal support.
 - AI-off tickets are ordinary staff tickets. Staff takeover stops pending replies. Request staff and close confirmation update the original ticket panel. Tickets are deleted only after successful archival.
-- Transcript logs remain one line with **View transcript** and **Download** buttons. The private `lithium-transcripts` branch stores TXT/JSON. Replay creates a temporary private read-only channel; downloads are private attachments.
+- Transcript logs remain one line with **View transcript** and **Download** buttons. The `lithium-transcripts` branch in the private repository stores TXT/JSON and attachment bytes. Branches themselves do not provide privacy. Replay creates a temporary private read-only channel; downloads are private attachments.
 
 ## How support now works
 
@@ -111,3 +111,16 @@ The GitHub archive retains the existing fixed repo/branch, verified known-hosts 
 `npm test` covers security filters/red-team inputs, local HTTP model/tool loops, malformed tool arguments, identity scope, masked account values, downloads, uploads/retention, OCR adapters, per-user quotas, owner-only reset confirmation, three-ticket limits, plus the existing ticket/admin/transcript/profile regressions. `npm run check` checks source syntax. Real OCR was tested on a locally generated image. Public website/status read-only retrieval was checked.
 
 SQL application, real Supabase identity/reset/storage operations, deployed memory use, Docker build and new Discord button click-through are **not verified**. No live reset, database migration, new panel publication or deployment was performed. See `SECURITY.md` for security boundaries and `IMPLEMENTATION.md` for the acceptance checklist.
+
+
+### Transcript management
+
+The opening replay panel shows ticket details, customer warning, staff behavior report, paging and management controls. Original ticket panels replay as panels instead of flattened text. Staff can toggle either review flag; a staff report can be submitted by any authorized viewer through a bound form. Reports are allegations for review, not findings. Changes and reporter identity are saved with the JSON transcript; downloads include current review metadata.
+
+AI warning review is advisory, uses the last 80 customer text messages (bounded per-message size), and requires cited customer message IDs. Confusion, relevant repetition, frustration alone, pasted keys and resolved customers are not violations. An unavailable review records that status and does not invent a violation or punish an account. Staff can correct the flag. Older structured transcripts are reviewed on first opening when their owner can be identified; legacy text-only records remain viewable without an invented assessment.
+
+Staff can add a guild member to the current temporary replay. The member gets read/history permissions, with sending and channel/message/webhook management denied; bot-side checks deny deletion and flag changes. They can page and submit a report. A private DM links to the view; blocked DMs are reported in the panel. Server administrators retain Discord's normal permission bypass. Shared access expires with the view.
+
+Delete transcript asks for an actor-bound, expiring confirmation in the same panel. It removes that ticket's current archive files, bot-authored transcript log messages (including tracked former log channels), and all open views. Bulk deletion follows the same scope. Git history retains prior versions; this is not a history rewrite. Supabase upload retention is independent of the Git archive.
+
+New archives preserve Discord uploads and Discord-hosted embedded image bytes, not just expiring URLs. Bounds are 8,000,000 bytes per file and 32,000,000 unique attachment bytes per ticket. Download failure or a size breach keeps the original ticket open. Replay fetches only the current page's saved files and uploads them again to Discord. External embed images remain external links. Old transcripts whose attachments were only links cannot recover files that Discord has already expired.
