@@ -1,0 +1,29 @@
+Ticket: 8b6ff0cefd8cb934
+Owner: C. Me comming (@skelet0narmy)
+Closed by: C. Me comming (@skelet0narmy)
+Oldest messages first. Attachment links may expire.
+
+[2026-12-01T14:43:41.952000+00:00] @Lithium#3533
+## Support ticket
+Opened by <@863853067460018186> <t:1796136221:R>
+Issue: Key or account problem
+key not registering
+
+[2026-12-01T14:43:52.051000+00:00] @Lithium#3533
+No key is linked to your account yet. Paste the exact error message you see when entering it.
+
+[2026-12-01T14:43:57.144000+00:00] C. Me comming (@skelet0narmy)
+whats 2+2
+
+[2026-12-01T14:44:05.408000+00:00] @Lithium#3533
+What error shows when you enter your key?
+
+[2026-12-01T14:44:10.576000+00:00] C. Me comming (@skelet0narmy)
+i had a barn when i was a kid
+
+[2026-12-01T14:44:17.954000+00:00] @Lithium#3533
+What error shows when you enter your key?
+
+[2026-12-01T14:44:22.513000+00:00] C. Me comming (@skelet0narmy)
+idk
+
