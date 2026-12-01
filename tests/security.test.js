@@ -16,6 +16,7 @@ const {messagePages,archiveTranscript}=await import('../src/transcripts.js');
 const tickets=await import('../src/tickets.js');
 const {askAI}=await import('../src/ai.js');
 await initSettings();
+const {textsOf}=await import('../src/ui.js');
 const owner='863853067460018186', customer='333333333333333333', channel='444444444444444444', staff='555555555555555555', logs='666666666666666666', category='777777777777777777';
 after(async()=>{tickets.stopTickets();await store.close();await rm(dir,{recursive:true,force:true});});
 
@@ -45,9 +46,9 @@ test('long transcript views load only one page, navigate in order and omit gener
  },patch:async(route,o)=>{lastHeader=o.body;},delete:async()=>{}};
  const load=async()=>({version:1,ticketId:ref,guildId:config.guildId,messages:Array.from({length:60},(_,n)=>({author:{name:n%2?'Lithium':'Customer'},content:`Message ${n}`}))});
  const base={type:3,id:'i',token:'fake',guild_id:config.guildId,channel_id:logs,member:{user:{id:owner}},data:{custom_id:transcriptButtonId(ref)}};
- await handleTranscriptView(rest,base,load);assert.equal(sent.length,25);assert.match(lastHeader.content,/Page 1\/3/);assert.ok(sent.every(m=>m.embeds.length===0&&m.flags===4096));
- await handleTranscriptView(rest,{...base,channel_id:view,data:{custom_id:'transcript:next'}},load);assert.equal(sent.length,50);assert.equal(sent[25].content,'Message 25');assert.equal(deleted.length,25);assert.match(lastHeader.content,/Page 2\/3/);
- await handleTranscriptView(rest,{...base,channel_id:view,data:{custom_id:'transcript:previous'}},load);assert.equal(sent[50].content,'Message 0');assert.match(lastHeader.content,/Page 1\/3/);
+ await handleTranscriptView(rest,base,load);assert.equal(sent.length,25);assert.match(textsOf(lastHeader.components).join(' '),/Page 1\/3/);assert.ok(sent.every(m=>m.embeds.length===0&&m.flags===4096));
+ await handleTranscriptView(rest,{...base,channel_id:view,message:{id:'header'},data:{custom_id:'transcript:next'}},load);assert.equal(sent.length,50);assert.equal(sent[25].content,'Message 25');assert.equal(deleted.length,25);assert.match(textsOf(lastHeader.components).join(' '),/Page 2\/3/);
+ await handleTranscriptView(rest,{...base,channel_id:view,message:{id:'header'},data:{custom_id:'transcript:previous'}},load);assert.equal(sent[50].content,'Message 0');assert.match(textsOf(lastHeader.components).join(' '),/Page 1\/3/);
  await handleTranscriptView(rest,{...base,channel_id:view,data:{custom_id:'transcript:close'}},load);
 });
 

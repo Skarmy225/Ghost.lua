@@ -1,10 +1,12 @@
 import { Routes } from '@discordjs/core';
-import { randomBytes, createHmac } from 'node:crypto';
+import { randomBytes, createHmac, createHash } from 'node:crypto';
 import { config } from './config.js';
 import { textsOf } from './ui.js';
 import { redact } from './security.js';
 import { publishTranscript } from './github-archive.js';
 import {store} from './settings.js';
+import {downloadAttachment,detectAttachmentMime} from './attachments.js';
+import {evaluateTranscriptReview} from './transcript-review.js';
 
 export async function* messagePages(rest, channel) {
   let before;
@@ -27,20 +29,41 @@ export async function archiveTranscript(rest,channel,owner,actor,metadata={},pub
   const ticketId=metadata.ticketId||randomBytes(8).toString('hex');
   const lookup=async(id,saved)=>{try{const user=await rest.get(Routes.user(id));if(!user?.username)throw new Error('Missing username');return nameOf(user);}catch{if(saved)return clean(saved);throw new Error('Cannot resolve ticket username');}};
   const ownerName=await lookup(owner,metadata.ownerName),actorName=await lookup(actor,metadata.actorName);
-  const lines=[],messages=[];let total=0;
+  const lines=[],messages=[],assets=new Map();let total=0,assetBytes=0;
   for await(const page of messagePages(rest,channel))for(const m of page){
     const line=redact(`[${m.timestamp||''}] ${nameOf(m.author)}\n${[m.content,...textsOf(m.components),...(m.embeds||[]).flatMap(e=>[e.title,e.description,...(e.fields||[]).map(f=>`${f.name}: ${f.value}`),e.footer?.text]),...(m.attachments||[]).map(a=>`[attachment link; may expire] ${a.filename}: ${a.url}`)].filter(Boolean).join('\n')}\n\n`);
     total+=Buffer.byteLength(line);if(total>64_000_000)throw new Error('Transcript exceeds 64 MB; ticket retained');
-    lines.push(line);messages.push(snapshotMessage(m));
+    lines.push(line);const saved=snapshotMessage(m);saved.author.id=m.author?.id||null;saved.ticketPanel=m.id===metadata.headerId;
+    for(let n=0;n<saved.attachments.length;n++){
+     const data=await downloadAttachment(m.attachments[n],8_000_000),hash=createHash('sha256').update(data).digest('hex');
+     if(!assets.has(hash)){assetBytes+=data.length;if(assetBytes>32_000_000)throw new Error('Ticket attachments exceed 32 MB; ticket retained');assets.set(hash,{hash,data});}
+     saved.attachments[n].hash=hash;
+    }
+    for(const embed of saved.embeds)for(const kind of ['image','thumbnail'])if(embed[kind]){
+     let path;try{path=new URL(embed[kind]).pathname;}catch{continue;}
+     if(!path.startsWith('/attachments/'))continue;
+     // Only fetch Discord-owned attachment URLs; external embed previews remain links.
+     if(!/^https:\/\/(cdn\.discordapp\.com|media\.discordapp\.net)\//.test(embed[kind]))continue;
+     const data=await downloadAttachment({url:embed[kind],size:0},8_000_000),hash=createHash('sha256').update(data).digest('hex'),mime=detectAttachmentMime(data);
+     if(!assets.has(hash)){assetBytes+=data.length;if(assetBytes>32_000_000)throw new Error('Ticket attachments exceed 32 MB; ticket retained');assets.set(hash,{hash,data});}
+     if(!saved.attachments.some(a=>a.hash===hash))saved.attachments.push({hash,name:`image-${m.id}-${saved.attachments.length}.${({'image/png':'png','image/jpeg':'jpg','image/gif':'gif','image/webp':'webp'})[mime]||'bin'}`,size:data.length,contentType:mime||'application/octet-stream'});
+     embed[kind]=null;
+    }
+    messages.push(saved);
     if(messages.length>10000)throw new Error('Too many messages for a replay; ticket retained');
   }
   if(!lines.length)throw new Error('Empty history: refusing to delete');
-  const content=`Ticket: ${ticketId}\nOwner: ${ownerName}\nClosed by: ${actorName}\nOldest messages first. Attachment links may expire.\n\n${lines.reverse().join('')}`;
-  const snapshot={version:1,ticketId,guildId:config.guildId,channelName:source.name||'ticket',ownerName,actorName,closedAt:new Date().toISOString(),messages:messages.reverse()};
+  const content=`Ticket: ${ticketId}\nOwner: ${ownerName}\nClosed by: ${actorName}\nOldest messages first. Uploaded files are saved in the private archive and available in the transcript view.\n\n${lines.reverse().join('')}`;
+  const snapshot={version:1,ticketId,guildId:config.guildId,channelName:source.name||'ticket',ownerName,actorName,closedAt:new Date().toISOString(),ownerId:owner,actorId:actor,initialText:redact(metadata.initialText||''),openedAt:metadata.created||null,review:metadata.review||{},messages:messages.reverse()};
   if(Buffer.byteLength(JSON.stringify(snapshot))>64_000_000)throw new Error('Replay archive exceeds 64 MB; ticket retained');
-  const url=await publish(ticketId,content,snapshot);
+  if(!snapshot.review.violation)snapshot.review.violation=await evaluateTranscriptReview(snapshot);
+  const url=await publish(ticketId,content,snapshot,[...assets.values()]);
   if(!/^https:\/\/github\.com\/Skarmy225\/Ghost\.lua\/blob\/lithium-transcripts\/ticket-[a-f0-9]{16}\.txt$/.test(url))throw new Error('Invalid archive link');
-  await rest.post(Routes.channelMessages(config.logChannel),{body:transcriptLog(ticketId,ownerName,actorName)});
+  store.data.transcriptLogs??={};const refs=store.data.transcriptLogs[ticketId]||[];
+  let logged=false;
+  for(const ref of refs)try{await rest.patch(Routes.channelMessage(ref.channel,ref.message),{body:transcriptLog(ticketId,ownerName,actorName)});logged=true;}catch(e){if(e.status!==404)throw e;}
+  if(!logged){const log=await rest.post(Routes.channelMessages(config.logChannel),{body:transcriptLog(ticketId,ownerName,actorName)});if(log?.id)refs.push({channel:config.logChannel,message:log.id});}
+  store.data.transcriptLogs[ticketId]=refs;await store.save();
   return {ticketId,url};
 }
 export async function privateLogChannel(rest,channel) {
@@ -69,12 +92,17 @@ function snapshotMessage(m){
   attachments:(m.attachments||[]).map(a=>({name:String(a.filename||'file'),url:a.url,size:a.size,contentType:a.content_type})),replyTo:m.message_reference?.message_id||null};
 }
 
-export async function deleteTranscriptLogs(rest){
- await privateLogChannel(rest,'');let count=0;
- for await(const page of messagePages(rest,config.logChannel))for(const m of page){
-  if(m.author?.id===config.appId&&/^ticket: [a-f0-9]{16}\b/.test(m.content||'')){
-   await rest.delete(Routes.channelMessage(config.logChannel,m.id));count++;
+export async function deleteTranscriptLogs(rest,ticketId){
+ let count=0;const channels=new Set([config.logChannel].filter(Boolean));
+ for(const [ref,logs]of Object.entries(store.data.transcriptLogs||{}))if(!ticketId||ref===ticketId)for(const l of logs)channels.add(l.channel);
+ for(const logChannel of channels)try{
+  const channel=await rest.get(Routes.channel(logChannel));if(channel.guild_id!==config.guildId)throw new Error('Wrong log guild');
+  for await(const page of messagePages(rest,logChannel))for(const m of page){
+   if(m.author?.id===config.appId&&/^ticket: [a-f0-9]{16}\b/.test(m.content||'')&&(!ticketId||m.content.startsWith(`ticket: ${ticketId} `))){
+    try{await rest.delete(Routes.channelMessage(logChannel,m.id));count++;}catch(e){if(e.status!==404)throw e;}
+   }
   }
- }
+ }catch(e){if(e.status!==404)throw e;}
+ for(const ref of Object.keys(store.data.transcriptLogs||{}))if(!ticketId||ref===ticketId)delete store.data.transcriptLogs[ref];await store.save();
  return count;
 }

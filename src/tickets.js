@@ -334,7 +334,7 @@ async function closeTicket(id,t,actor,actorName,{resolutionMessageId}={}) {
     await rest.patch(Routes.channel(id), {body:{permission_overwrites:frozen}});
     const latest = await rest.get(Routes.channelMessages(id),{query:new URLSearchParams({limit:'1'})});
     if(resolutionMessageId&&latest[0]?.id!==resolutionMessageId)throw Object.assign(new Error('Customer continued the conversation'),{code:'RESOLUTION_CHANGED'});
-    await archive(rest,id,t.owner,actor,{ticketId:t.ticketId,ownerName:t.ownerName,actorName});
+    await archive(rest,id,t.owner,actor,{ticketId:t.ticketId,ownerName:t.ownerName,actorName,headerId:t.headerId,initialText:t.initialText,created:t.created,review:t.review});
     const after = await rest.get(Routes.channelMessages(id),{query:new URLSearchParams({limit:'1'})});
     if (!latest.length || latest[0].id !== after[0]?.id) throw new Error('Ticket changed during archiving; retry');
     await markUploadsClosed(t.ticketId);
