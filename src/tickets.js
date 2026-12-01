@@ -110,7 +110,7 @@ async function requestStaff(id,t,{silent=false,reason='Customer requested suppor
     const overwrites=(source.permission_overwrites||[]).filter(p=>p.id!==config.staffRole);
     overwrites.push({id:config.staffRole,type:0,allow:ALLOW,deny:'0'});
     await rest.patch(Routes.channel(id),{body:{permission_overwrites:overwrites}});
-    const alert=await rest.post(Routes.channelMessages(alertChannel),{body:{content:`<@&${config.staffRole}> Support requested in <#${id}>.${reason?'\nReason: '+redact(reason).slice(0,350):''}`,nonce:`staff-${id}`,enforce_nonce:true,allowed_mentions:{parse:[],roles:[config.staffRole]}}});
+    const alert=await rest.post(Routes.channelMessages(alertChannel),{body:{content:`<@&${config.staffRole}> Support requested in <#${id}>.`,nonce:`staff-${id}`,enforce_nonce:true,allowed_mentions:{parse:[],roles:[config.staffRole]}}});
     t.staffAlertChannel=alertChannel;t.staffAlertMessage=alert.id;
     t.staffNotified=Date.now();t.silentHandoff=silent;
   }
