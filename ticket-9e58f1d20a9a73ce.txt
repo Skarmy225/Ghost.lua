@@ -1,0 +1,23 @@
+Ticket: 9e58f1d20a9a73ce
+Owner: C. Me comming (@skelet0narmy)
+Closed by: C. Me comming (@skelet0narmy)
+Oldest messages first. Attachment links may expire.
+
+[2026-12-01T14:00:27.255000+00:00] @Lithium#3533
+## Support ticket
+Opened by <@863853067460018186> <t:1796133626:R>
+Issue: Key or account problem
+nomo
+
+[2026-12-01T14:00:35.036000+00:00] @Lithium#3533
+No active plan or key is linked to your account. What does the dashboard show under Plan? https://lithium-exec.com/dashboard
+Dashboard · Lithium
+
+[2026-12-01T14:06:58.010000+00:00] C. Me comming (@skelet0narmy)
+are ther any reselers?
+
+[2026-12-01T14:07:06.246000+00:00] @Lithium#3533
+No resellers are listed. Buy only at https://lithium-exec.com/#pricing — copies elsewhere aren't ours.
+Lithium · Lua executor for Windows
+Lua executor for Windows. 100% sUNC: all 86 checks pass. Free 24-hour keys, or plans from $5.
+
