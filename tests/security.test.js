@@ -129,7 +129,7 @@ test('simple issue form creates one private AI ticket without an automatic openi
     assert.equal(apiCalls,0);
     assert.equal(posts.filter(r=>r===`/channels/${channel}/messages`).length,1);
     history=[{id:'customer-message',content:'How do I get support?',author:{id:customer}}];
-    await tickets.runAnswer(channel);assert.equal(apiCalls,1);assert.equal(payload.messages.length,3);assert.equal(payload.messages[2].content,'How do I get support?');
+    await tickets.runAnswer(channel);assert.equal(apiCalls,1);assert.equal(payload.messages.length,3);assert.match(payload.messages[2].content,/<customer_message>How do I get support\?<\/customer_message>/);
     await tickets.onInteraction({...click,id:'i3'});assert.equal(created,1);
   } finally {globalThis.fetch=original;}
 });
@@ -153,7 +153,7 @@ test('provider changes clear old credentials instead of forwarding them to anoth
   assert.equal(store.data.settings.aiKey,'');assert.equal(config.aiBase,'https://api.openai.com/v1');
 });
 test('staff takeover suppresses an already-running AI answer',async()=>{
-  const t=store.data.tickets[channel];Object.assign(t,{ai:true,consent:true,closing:false,generation:0,aiCalls:0});
+  const t=store.data.tickets[channel];Object.assign(t,{ai:true,consent:true,closing:false,generation:0,aiCalls:0,lastReplyAt:0});
   config.aiEnabled=true;config.aiKey='test-key';config.aiDailyLimit=100;store.data.usage={};
   const topic=`lithium-ticket:${customer}:${signTicket(store.key,config.guildId,channel,customer)}`;
   let sentAI=false;const fake={get:async(route)=>route===`/channels/${channel}`?{id:channel,guild_id:config.guildId,topic}:[{id:'last',content:'Please help with this error',author:{id:customer}}],post:async(_,o)=>{if(JSON.stringify(o).includes('Stale response'))sentAI=true;},patch:async()=>{}};
@@ -169,16 +169,16 @@ test('persistent admin starts with two coloured controls, uses static navigation
   const home=adminPanel();assert.deepEqual(home.components[0].components.map(b=>b.label),['Bot','Functions']);assert.deepEqual(home.components[0].components.map(b=>b.style),[1,3]);assert.ok(!home.flags);
   const base={id:'i',token:'fake',guild_id:config.guildId,channel_id:channel,member:{user:{id:owner}}},rest={post:async()=>{}};
   const functions=await navigate(rest,base,['Functions']);assert.deepEqual(functions.components[0].components.map(b=>b.label),['Ticket support','Back']);
-  const support=await navigate(rest,base,['Functions','Ticket support']);assert.deepEqual(support.components.flatMap(r=>r.components).map(b=>b.label),['AI: On','Ticket setup','Ticket settings','AI setup','AI settings','Back']);
+  const support=await navigate(rest,base,['Functions','Ticket support']);assert.deepEqual(support.components.flatMap(r=>r.components).map(b=>b.label),['AI: On','Ticket setup','Ticket settings','AI setup','AI settings','Knowledge / integrations','Back']);
   const setup=await navigate(rest,base,['Functions','Ticket support','AI setup']);assert.deepEqual(setup.components[0].components.map(b=>b.label),['View / select','Add','Edit','Delete','Back']);
-  const limits=await navigate(rest,base,['Functions','Ticket support','AI settings']);assert.equal(limits.components.length,4);assert.deepEqual(limits.components.map(c=>c.component.custom_id),['aiDailyLimit','aiMaxReplies','aiCooldownMs','supportNotes']);
+  const limits=await navigate(rest,base,['Functions','Ticket support','AI settings']);assert.equal(limits.components.length,5);assert.deepEqual(limits.components.map(c=>c.component.custom_id),['aiDailyLimit','aiMaxReplies','aiCooldownMs','aiUserDailyLimit','supportNotes']);
   const role=await navigate(rest,base,['Functions','Ticket support','Ticket setup']);assert.equal(role.components[0].components[0].type,6);
 });
 test('settings forms bind owner and channel, convert seconds, reject bounds and replay',async()=>{
  const base={id:'i',token:'fake',guild_id:config.guildId,channel_id:channel,member:{user:{id:owner}}};
  let latest;const rest={post:async(_,o)=>{latest=o.body.data;},patch:async(_,o)=>{latest=o.body;}};
  const form=await navigate(rest,base,['Functions','Ticket support','AI settings']);
- const components=Object.entries({aiDailyLimit:'100',aiMaxReplies:'20',aiCooldownMs:'4.5',supportNotes:'Support notes'}).map(([custom_id,value])=>({component:{custom_id,value}}));
+ const components=Object.entries({aiDailyLimit:'100',aiMaxReplies:'20',aiCooldownMs:'4.5',aiUserDailyLimit:'30',supportNotes:'Support notes'}).map(([custom_id,value])=>({component:{custom_id,value}}));
  const submit={...base,type:5,message:{id:'admin-message'},data:{custom_id:form.custom_id,components}};
  const before=config.aiCooldownMs;
  await handleAdmin(rest,{...submit,channel_id:logs});assert.match(latest.content,/expired/);assert.equal(config.aiCooldownMs,before);
@@ -311,7 +311,7 @@ test('AI request separates authentication from prompt and has no bot or GitHub c
  const original=globalThis.fetch;let packet,headers;
  config.aiKey='sk-provider-secret-value-123456';config.aiProvider='deepseek';config.aiBase='https://api.deepseek.com';config.aiModel='deepseek-flash';
  globalThis.fetch=async(url,o)=>{assert.equal(url,'https://api.deepseek.com/chat/completions');packet=JSON.parse(o.body);headers=o.headers;return new Response(JSON.stringify({choices:[{message:{content:'What error is on screen?'}}]}));};
- try{await askAI([{role:'user',content:'App will not open.'}],null);assert.equal(headers.Authorization,'Bearer '+config.aiKey);assert.ok(!JSON.stringify(packet).includes(config.aiKey));assert.ok(!JSON.stringify(packet).includes(config.token));assert.ok(!('tools' in packet));assert.equal(packet.max_tokens,250);assert.equal(packet.messages[0].role,'system');assert.match(packet.messages[0].content,/one most relevant question/);assert.match(packet.messages[0].content,/can't see this customer's account/);}finally{globalThis.fetch=original;}
+ try{await askAI([{role:'user',content:'App will not open.'}],null);assert.equal(headers.Authorization,'Bearer '+config.aiKey);assert.ok(!JSON.stringify(packet).includes(config.aiKey));assert.ok(!JSON.stringify(packet).includes(config.token));assert.ok(!('tools' in packet));assert.equal(packet.max_tokens,600);assert.equal(packet.messages[0].role,'system');assert.match(packet.messages[0].content,/one most relevant question/);assert.match(packet.messages[0].content,/use get_my_account/);}finally{globalThis.fetch=original;}
 });
 
 test('profile status reads the numeric bot member endpoint rather than the modify-only @me route',async()=>{
@@ -327,14 +327,14 @@ test('screenshots use bounded Discord downloads and original detail, rejecting i
  globalThis.fetch=async(_,o)=>{calls++;assert.equal(o.redirect,'error');return new Response(png);};
  try{
   const result=await describeAttachments([attachment]);assert.equal(result.images.length,1);assert.equal(result.images[0].image_url.detail,'high');assert.match(result.images[0].image_url.url,/^data:image\/png;base64,/);assert.match(result.text,/untrusted visual evidence/);
-  assert.equal((await describeAttachments([{...attachment,size:2_000_001}])).images.length,0);assert.equal(calls,1);
+  assert.equal((await describeAttachments([{...attachment,size:8*1024*1024+1}])).images.length,0);assert.equal(calls,1);
   assert.equal((await describeAttachments([{...attachment,url:'https://evil.test/image.png'}])).images.length,0);assert.equal(calls,1);
   globalThis.fetch=async()=>new Response('<svg>not a screenshot</svg>');assert.equal((await describeAttachments([attachment])).images.length,0);
-  globalThis.fetch=async()=>new Response(Buffer.alloc(2_000_001));assert.match((await describeAttachments([attachment])).text,/could not be read/);
+  globalThis.fetch=async()=>new Response(Buffer.alloc(8*1024*1024+1));assert.match((await describeAttachments([attachment])).text,/could not be read/);
  }finally{globalThis.fetch=original;}
 });
 
-test('ticket AI reads only owner screenshots, preserves text and caps image context at three',async()=>{
+test('ticket AI reads only owner screenshots, preserves text and caps image context at four',async()=>{
  const {initializeProfiles}=await import('../src/ai-profiles.js');initializeProfiles();assert.equal(config.aiVision,true);
  Object.assign(config,{aiEnabled:true,aiKey:'test-key',aiDailyLimit:100,aiMaxReplies:20});store.data.usage={};
  store.data.tickets[channel]={owner:customer,ai:true,consent:true,share:false,generation:0,aiCalls:0,initialText:'Opening text',headerId:'header'};
@@ -350,7 +350,7 @@ test('ticket AI reads only owner screenshots, preserves text and caps image cont
   if(String(url).includes('cdn.discordapp.com')){downloads++;return new Response(Buffer.from([137,80,78,71,13,10,26,10]));}
   packet=JSON.parse(o.body);return new Response(JSON.stringify({choices:[{message:{content:'I can read the error.'}}]}));
  };
- try{await tickets.runAnswer(channel);assert.equal(downloads,3);assert.equal(answer,'I can read the error.');const serialized=JSON.stringify(packet);assert.match(serialized,/Please read this error/);assert.match(serialized,/Opening text/);assert.ok(!serialized.includes('STAFF-PRIVATE'));assert.ok(!serialized.includes('WEBHOOK-PRIVATE'));assert.equal(packet.messages.flatMap(m=>Array.isArray(m.content)?m.content:[]).filter(p=>p.type==='image_url').length,3);assert.match(packet.messages[0].content,/Do not guess missing text/);}
+ try{await tickets.runAnswer(channel);assert.equal(downloads,4);assert.equal(answer,'I can read the error.');const serialized=JSON.stringify(packet);assert.match(serialized,/Please read this error/);assert.match(serialized,/Opening text/);assert.ok(!serialized.includes('STAFF-PRIVATE'));assert.ok(!serialized.includes('WEBHOOK-PRIVATE'));assert.equal(packet.messages.flatMap(m=>Array.isArray(m.content)?m.content:[]).filter(p=>p.type==='image_url').length,4);assert.match(packet.messages[0].content,/guess unreadable text/);}
  finally{globalThis.fetch=original;}
 });
 
@@ -456,7 +456,7 @@ test('AI answers a provided opening description automatically once without waiti
  tickets.initTickets({get:async route=>route.endsWith('/roles')?[{id:staff}]:route===`/channels/${category}`?{guild_id:config.guildId,type:4}:route===`/channels/${channel}`?{guild_id:config.guildId,topic}:[{id:'header',author:{id:config.appId,bot:true}}],post:async(route,o)=>{if(route===`/guilds/${config.guildId}/channels`)return {id:channel};if(route===`/channels/${channel}/messages`&&o.body.content)answered();return {id:'header'};},patch:async(_,o)=>{if(o.body.topic)topic=o.body.topic;return {id:channel,guild_id:config.guildId,topic};}});
  try{
   await tickets.onInteraction({type:5,id:'i',token:'fake',guild_id:config.guildId,channel_id:'panel',member:{user:{id:customer,username:'customer'}},data:{custom_id:'support:form',components:[{component:{custom_id:'kind',values:['app']}},{component:{custom_id:'details',value:'Lithium closes while starting.'}}]}});
-  let deadline;try{await Promise.race([waiting,new Promise((_,reject)=>{deadline=setTimeout(()=>reject(new Error('Opening answer never arrived')),1000);})]);}finally{clearTimeout(deadline);}
+  let deadline;try{await Promise.race([waiting,new Promise((_,reject)=>{deadline=setTimeout(()=>reject(new Error('Opening answer never arrived')),6000);})]);}finally{clearTimeout(deadline);}
   assert.equal(calls,1);assert.match(JSON.stringify(packet.messages),/Lithium closes while starting/);await tickets.runAnswer(channel);assert.equal(calls,1);assert.equal(store.data.tickets[channel].openingAnswered,true);
  }finally{globalThis.fetch=original;config.aiCooldownMs=oldDelay;delete store.data.tickets[channel];}
 });

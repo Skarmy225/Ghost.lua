@@ -1,3 +1,7 @@
+# Historical review — earlier ticket-only release
+
+See SECURITY.md and IMPLEMENTATION.md for the current tool-using upgrade and verification limits.
+
 # Security review and evidence
 
 Static review and local simulated tests, 2026-11-30. This is not a security certification or a live deployment test.

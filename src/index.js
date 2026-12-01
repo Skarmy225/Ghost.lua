@@ -10,6 +10,8 @@ import { initTickets, setBotUser, rememberChannel, forgetChannel, onInteraction,
 import { initSettings, store } from './settings.js';
 import { handleAdmin, adminCommand } from './admin.js';
 import { safeLog } from './security.js';
+import {startKnowledge,stopKnowledge} from './knowledge.js';
+import {purgeUploads} from './support-storage.js';
 import {handleTranscriptView,rememberTranscriptView,forgetTranscriptView,startTranscriptCleanup,stopTranscriptViews} from './transcript-view.js';
 await initSettings();
 let shuttingDown = false;
@@ -26,6 +28,7 @@ const client = new Client({ rest, gateway });
 initTickets(rest);
 
 let ready = false;
+let retentionTimer;
 
 client.once(GatewayDispatchEvents.Ready, async ({ data }) => {
   if (data.user.id !== config.appId) {safeLog('[identity-mismatch]',new Error()); return shutdown(1);}
@@ -44,6 +47,9 @@ client.once(GatewayDispatchEvents.Ready, async ({ data }) => {
   }
   ready = true;
   startTranscriptCleanup(rest);
+  startKnowledge(rest);
+  const cleanup=()=>purgeUploads().catch(e=>safeLog('[upload-retention]',e));
+  cleanup();retentionTimer=setInterval(cleanup,3600000);retentionTimer.unref();
 });
 
 // Keep a cache of ticket channels (their topic holds the ticket's owner and AI state).
@@ -77,7 +83,7 @@ if (config.port) {
 
 process.on('unhandledRejection', e => {safeLog('[unhandled]', e); shutdown(1);});
 async function shutdown(code = 0) {
-  if (shuttingDown) return; shuttingDown = true; ready = false; stopTranscriptViews(); const answers = stopTickets();
+  if (shuttingDown) return; shuttingDown = true; ready = false; stopTranscriptViews();stopKnowledge();clearInterval(retentionTimer); const answers = stopTickets();
   // Let in-flight bounded requests finish before releasing the single-writer lease.
   setTimeout(() => process.exit(code), 28000).unref();
   await gateway.destroy().catch(() => {});

@@ -21,7 +21,7 @@
           ]
         },
         { "type": 14, "divider": true, "spacing": 1 },
-        { "type": 10, "content": "-# 🔒 Only you and staff can see your ticket · Messages are processed by DeepSeek for AI replies" }
+        { "type": 10, "content": "-# 🔒 Only you and staff can see your ticket · Messages and screenshots are processed by DeepSeek for AI replies. Hide passwords, full keys and personal information before sending." }
       ]
     }
   ]

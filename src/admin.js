@@ -9,6 +9,7 @@ import {safeLog} from './security.js';
 import {handleProfile} from './profile-ui.js';
 import {ticketSetupPanel} from './setup-ui.js';
 import {archiveRepo,archiveBranch} from './github-archive.js';
+import {rebuildKnowledge,knowledgeStatus} from './knowledge.js';
 export const adminCommand={name:'admin',description:'Open the bot management panel',type:1,default_member_permissions:'0',contexts:[0]};
 const forms=new Map();
 const spec={
@@ -19,12 +20,14 @@ const spec={
   brandColor:['Panel colour','Six hexadecimal digits, such as 5865F2.'],
   ticketMaxOpen:['Maximum open tickets','1-500 open tickets across the server.'],
   ticketCooldownSeconds:['New-ticket cooldown (seconds)','10-3600 seconds between tickets from the same person.'],
+  ticketUserMaxOpen:['Tickets per person','1-3 simultaneous open tickets per customer.'],
+  aiUserDailyLimit:['Daily replies per person','1-30 attempts per customer per UTC day.'],
   aiDailyLimit:['Daily AI calls','1-1000 attempts per UTC day; changing keys never resets usage.'],
-  aiMaxReplies:['Replies per ticket','1-100 attempts per ticket. Failed requests count.'],
-  aiCooldownMs:['Reply delay (seconds)','2-60 seconds after the latest customer message.'],
+  aiMaxReplies:['Replies per ticket','1-20 attempts per ticket. Failed requests count.'],
+  aiCooldownMs:['Reply delay (seconds)','4-60 seconds after the latest customer message.'],
   supportNotes:['Support instructions','Product facts and support rules for the AI, up to 3500 characters.'],
 };
-const groups={botSetup:['siteUrl'],botSettings:['brandColor'],ticketSettings:['ticketMaxOpen','ticketCooldownSeconds'],aiSettings:['aiDailyLimit','aiMaxReplies','aiCooldownMs','supportNotes']};
+const groups={botSetup:['siteUrl'],botSettings:['brandColor'],ticketSettings:['ticketMaxOpen','ticketCooldownSeconds','ticketUserMaxOpen'],aiSettings:['aiDailyLimit','aiMaxReplies','aiCooldownMs','aiUserDailyLimit','supportNotes']};
 const btn=(label,action,style=2)=>({type:2,style,label,custom_id:`admin:${action}`});
 const rows=buttons=>{const out=[];for(let i=0;i<buttons.length;i+=5)out.push({type:1,components:buttons.slice(i,i+5)});return out;};
 const mention=id=>id||'Not set';
@@ -47,7 +50,11 @@ export function adminPanel(page='home',notice=''){
  }else if(page==='support'){
   title='Functions / Ticket support';description='Tickets and their AI assistant belong to the same support function. Setup contains essentials; Settings opens the detailed parameters together.';
   fields=[{name:'Tickets',value:`Moderator role: ${mention(config.staffRole)}\nCategory: ${mention(config.ticketCategory)}\nLogs: ${mention(config.logChannel)}`,inline:true},{name:'AI assistant',value:`Function: ${config.ticketAiEnabled===false?'Off':'On'}\nKey: ${config.activeAiName||'Not configured'}\n${config.aiDailyLimit} calls/day · ${config.aiMaxReplies} replies/ticket`,inline:true}];
-  buttons=[btn(config.ticketAiEnabled===false?'AI: Off':'AI: On',`ticket-ai:${config.ticketAiEnabled===false?'on':'off'}`,config.ticketAiEnabled===false?4:3),go('Ticket setup','ticketSetup',1),btn('Ticket settings','group:ticketSettings',3),go('AI setup','keys',1),btn('AI settings','group:aiSettings',3),go('Back','functions')];
+  buttons=[btn(config.ticketAiEnabled===false?'AI: Off':'AI: On',`ticket-ai:${config.ticketAiEnabled===false?'on':'off'}`,config.ticketAiEnabled===false?4:3),go('Ticket setup','ticketSetup',1),btn('Ticket settings','group:ticketSettings',3),go('AI setup','keys',1),btn('AI settings','group:aiSettings',3),go('Knowledge / integrations','knowledge'),go('Back','functions')];
+ }else if(page==='knowledge'){
+  const state=knowledgeStatus();title='Ticket support / Knowledge and integrations';description='Approved website pages, public Discord FAQ pins and team notes. Reload updates the search index without posting in server channels.';
+  fields=[{name:'Knowledge',value:`Passages: ${state.passages}\nPublic channels: ${state.channels}\nLast refresh: ${state.lastRefresh||'Not loaded'}\nUnavailable sources: ${state.failures.length}`},{name:'Account and file storage',value:config.supabaseServiceKey?'Credential present — backend/migration still requires validation.':'Not connected. Configure the backend credential privately in Northflank; never enter it in Discord.'},{name:'Sources and downloads',value:'Edit knowledge.config.json and downloads.json in the source repository. Empty lists grant no access. Team instructions are in AI settings.'}];
+  buttons=[btn('Reload knowledge','knowledge-reload',1),go('Back','support')];
  }else if(page==='ticketSetup'){
   title='Tickets / Setup';description='Choose the moderator role and channels below. Existing tickets keep their original permissions.';
   buttons=[btn('Moderator role','pick:staffRole',1),btn('Ticket category','pick:ticketCategory',1),btn('Transcript channel','pick:logChannel',1),go('Back','support')];
@@ -126,6 +133,7 @@ export async function handleAdmin(rest,i){
   }catch(e){safeLog('[ticket-ai-toggle]',e);notice='Not changed. To enable AI, add and select a DeepSeek key first.';}
   await complete(rest,i,{channel:i.channel?.id??i.channel_id,message:i.message?.id},'support',notice);return true;
  }
+ if(action==='knowledge-reload'&&i.type===3){await rest.post(Routes.interactionCallback(i.id,i.token),{body:{type:6}});let notice;try{const result=await rebuildKnowledge(rest);notice=`Loaded ${result.passages} passages. ${result.failures.length} sources unavailable or excluded.`;}catch{notice='Reload failed. Check source configuration.';}await complete(rest,i,{channel:i.channel?.id??i.channel_id,message:i.message?.id},'knowledge',notice);return true;}
  if(action==='page'&&i.type===3){await show(rest,i,name);return true;}
  if(action==='group'&&i.type===3&&groups[name]){
   await modal(rest,i,{action:'group',group:name},name==='aiSettings'?'AI settings':name==='ticketSettings'?'Ticket settings':name==='botSetup'?'Bot setup':'Bot settings',groups[name].map(n=>input(n,spec[n][0],valueFor(n),false,!['siteUrl','supportNotes'].includes(n),spec[n][1])));return true;

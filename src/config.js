@@ -15,7 +15,13 @@ export const config = {
   ownerIds: env("BOT_OWNER_IDS", "863853067460018186").split(",").map(x => x.trim()),
   dataDir: resolve(env("DATA_DIR", "./data")),
   aiEnabled: env("AI_ENABLED", "false") === "true",
-  aiVision: env("AI_VISION", "false") === "true",
+  aiVision: env("AI_VISION", "true") === "true",
+  guardThreshold: boundedInt(env('GUARD_THRESHOLD','3'),1,20,'Guard threshold'),
+  linkAllowlist: env('LINK_ALLOWLIST','lithium-exec.com,discord.gg/projectlithium,learn.microsoft.com,support.microsoft.com,aka.ms').split(',').map(x=>x.trim()).filter(Boolean),
+  knowledgeRefreshHours: boundedInt(env('KNOWLEDGE_REFRESH_HOURS','6'),1,168,'Knowledge refresh hours'),
+  uploadRetentionDays: boundedInt(env('UPLOAD_RETENTION_DAYS','30'),1,30,'Upload retention days'),
+  aiUserDailyLimit: boundedInt(env('AI_USER_DAILY_LIMIT','30'),1,30,'Per-user daily calls'),
+  ticketUserMaxOpen: boundedInt(env('TICKET_USER_MAX_OPEN','3'),1,3,'Per-user open tickets'),
   aiProvider: env("AI_PROVIDER", "deepseek"),
   aiDailyLimit: boundedInt(env("AI_DAILY_LIMIT", "100"), 1, 1000, "AI daily calls"),
   supportNotes: env("SUPPORT_NOTES"),
@@ -34,6 +40,7 @@ export const config = {
 
   supabaseUrl: env("SUPABASE_URL").replace(/\/+$/, ""), // optional: lets the AI see plan + PC status
   supabaseKey: env("SUPABASE_READ_ONLY_KEY"),
+  supabaseServiceKey: env('SUPABASE_SERVICE_ROLE_KEY'), // backend only; never managed through Discord
 
   siteUrl: env("SITE_URL", "https://lithium-exec.com").replace(/\/+$/, ""),
   brandColor: parseInt(env("BRAND_COLOR", "d7263d").replace("#", ""), 16) || 0xd7263d,

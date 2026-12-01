@@ -2,6 +2,7 @@ import { config } from './config.js';
 import { EncryptedStore } from './store.js';
 import { initializeProfiles } from './ai-profiles.js';
 import { API_BASES, boundedInt, httpsOrigin, snowflake } from './security.js';
+import {reserveSupportReply} from './support-storage.js';
 
 export const store = new EncryptedStore(config.dataDir, process.env.CONFIG_MASTER_KEY, `${config.appId}:${config.guildId}`);
 export const isOwner = (id) => config.ownerIds.includes(id);
@@ -9,6 +10,8 @@ const rules = {
   adminChannel: v => {if(!snowflake(v))throw new Error('Invalid admin channel');return v;},
   ticketMaxOpen: v => boundedInt(v,1,500,'Maximum open tickets'),
   ticketCooldownSeconds: v => boundedInt(v,10,3600,'New-ticket cooldown (seconds)'),
+  ticketUserMaxOpen: v => boundedInt(v,1,3,'Open tickets per user'),
+  aiUserDailyLimit: v => boundedInt(v,1,30,'Daily replies per user'),
   staffRole: v => { if (!snowflake(v)) throw new Error('Invalid role ID'); return v; },
   ticketCategory: v => { if (!snowflake(v)) throw new Error('Invalid category ID'); return v; },
   logChannel: v => { if (!snowflake(v)) throw new Error('Invalid log channel ID'); return v; },
@@ -17,9 +20,9 @@ const rules = {
   aiKey: v => { if (v.length > 500 || /\s/.test(v)) throw new Error('Invalid key'); return v; },
   aiEnabled: v => { if (!['true', 'false'].includes(v)) throw new Error('Use true or false'); return v === 'true'; },
   aiVision: v => { if (!['true', 'false'].includes(v)) throw new Error('Use true or false'); return v === 'true'; },
-  aiMaxReplies: v => boundedInt(v, 1, 100, 'AI replies per ticket'),
+  aiMaxReplies: v => boundedInt(v, 1, 20, 'AI replies per ticket'),
   aiDailyLimit: v => boundedInt(v, 1, 1000, 'AI daily calls'),
-  aiCooldownMs: v => boundedInt(v, 2000, 60000, 'AI cooldown in milliseconds'),
+  aiCooldownMs: v => boundedInt(v, 4000, 60000, 'AI cooldown in milliseconds'),
   supportNotes: v => { if (v.length > 3500) throw new Error('Notes too long'); return v; },
   siteUrl: v => v ? httpsOrigin(v) : '',
   brandColor: v => boundedInt(v, 0, 16777215, 'Brand color (decimal RGB)'),
@@ -39,9 +42,13 @@ export function validateSetting(name, value) {
   return rules[name](String(value).trim());
 }
 export async function initSettings() {
+  config.aiMaxReplies=Math.min(20,config.aiMaxReplies);config.aiCooldownMs=Math.max(4000,config.aiCooldownMs);
   for (const name of settingNames) if (config[name] !== undefined && config[name] !== '') validateSetting(name, String(config[name]));
   await store.init();
-  for (const [name, value] of Object.entries(store.data.settings)) config[name] = validateSetting(name, String(value));
+  for (const [name, value] of Object.entries(store.data.settings)) {
+    const migrated=name==='aiMaxReplies'?Math.min(20,Number(value)):name==='aiCooldownMs'?Math.max(4000,Number(value)):value;
+    config[name] = validateSetting(name, String(migrated));store.data.settings[name]=config[name];
+  }
   config.aiBase = API_BASES[config.aiProvider];
   initializeProfiles();
   await store.save();
@@ -65,7 +72,11 @@ export async function updateSetting(actor, name, value) {
 export async function reserveAiCall(ticket) {
   const date = new Date().toISOString().slice(0, 10);
   const used = store.data.usage[date] || 0;
-  if ((ticket.aiCalls || 0) >= config.aiMaxReplies || used >= config.aiDailyLimit) return false;
+  store.data.userUsage??={};
+  const userUsed=store.data.userUsage[date]?.[ticket.owner]||0;
+  if ((ticket.aiCalls || 0) >= Math.min(20,config.aiMaxReplies) || used >= config.aiDailyLimit || userUsed>=config.aiUserDailyLimit) return false;
+  store.data.userUsage={[date]:{...store.data.userUsage[date],[ticket.owner]:userUsed+1}};
   ticket.aiCalls = (ticket.aiCalls || 0) + 1; store.data.usage = { [date]: used + 1 };
+  if(ticket.owner&&ticket.ticketId){const reservation=await reserveSupportReply(ticket.owner,ticket.ticketId,config.aiUserDailyLimit);if(reservation.available&&!reservation.allowed){await store.save();return false;}}
   await store.save(); return true; // attempts count, including failed provider calls
 }

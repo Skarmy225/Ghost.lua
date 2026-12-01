@@ -1,0 +1,16 @@
+# Support security boundaries
+
+- **Identity:** signed ticket owner from Discord; account RPC must return the same Discord ID and a valid UUID. Tool schemas reject extra identity fields. Staff/customer inputs cannot select another account.
+- **Least data:** account results contain only an allowlisted shape. Keys/order IDs/emails are masked, HWID is queried only for existence, and payment details are never selected. Credentials stay in HTTP headers/backend memory.
+- **Action control:** tool calls cannot reset PCs, alter plans, grant roles, execute code or access arbitrary URLs. A reset requires a fresh, one-use owner/message/channel/ticket-bound confirmation and the existing cooldown RPC.
+- **Prompt injection:** escaped untrusted wrappers, heuristic screening, limited tools, fixed destinations, and filtered outputs. Regexes are supplementary; they do not prove model obedience or inspect native image pixels.
+- **Output:** reject secrets, unapproved links, foreign Discord IDs, unapproved email masks and mass mentions. Allowed mentions are limited to the ticket owner. Unsafe responses are dropped and staff handling is requested.
+- **Downloads:** team-controlled IDs/paths, plan checks, exact HTTPS host rules, private 15-minute signed links, no signed URL in model context. Public external links cannot be made expiring.
+- **Uploads:** exact CDN paths/no redirects, bounded stream, 8 MiB/four-file caps, signature checks and strict UTF-8 logs. Image dimension caps; timed OCR worker. Original files may contain secrets and are stored only in private bucket storage, never audit logs.
+- **Storage:** service-only RLS/grants, restrictive bucket policies, content-addressed objects, closure barrier and 30-day cleanup. SQL is provided but not applied. Credential absence is explicitly unavailable; local ephemeral state is not durable hosting.
+- **Audit:** redacted prompts/tool attempts/results/filter hits/replies, with structured credential fields removed. Configured pre-action audit failure prevents tool execution. Result audit failure after a successful external action cannot roll the action back; an ambiguous PC-reset result asks staff to verify before retry.
+- **Abuse:** four tool calls, 45-second provider/tool deadline, minimum four seconds/reply, hard maximum 20 attempts/ticket, 30/customer/day and three open tickets/customer. Existing global budget and owner-set lower limits still apply.
+- **Management:** only explicit bot owners can use every management callback; forms are private, bounded and one-use. No service-role credential entry through Discord. Public admin messages never display secret values.
+- **Existing safety:** signed transcript buttons, staff-only download/replay, private logs, close-after-archive, encrypted single-writer state, safe image profile upload and stale-reply suppression remain.
+
+No system can promise zero leaks from arbitrary user screenshots or perfect jailbreak detection. Service-role credentials are powerful: these controls constrain this bot, not every possible holder of that credential. Before activation, review/apply the migration to the exact project, verify the existing RPC's privileges/cooldown, and test with non-production customer data. SQL, Docker, real backend operations and new deployed flows remain unverified in this implementation.

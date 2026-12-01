@@ -76,6 +76,7 @@ export function ticketPanel(t) {
   const children=[text(`## Support ticket\nOpened by <@${t.owner}> ${ts(t.created||new Date())}`),sep(),text((t.initialText||'Support request')+(!ticketUsesAi(t)&&config.staffRole?`\n\nSupport team: <@&${config.staffRole}>`:'')),ticketButtons(t.ai,t)];
   if(t.staffNotified&&ticketUsesAi(t))children.push(text(`Staff has been notified${config.staffRole?` · <@&${config.staffRole}>`:''}.`));
   if(t.panelError&&(t.panelErrorType!=='ai'||ticketUsesAi(t)))children.push(text(t.panelError));
+  if(t.attachmentNotice&&ticketUsesAi(t))children.push(text(t.attachmentNotice));
   if(t.closeConfirmation&&!t.closing)children.push(text('Close this ticket? It will be deleted only after the transcript is saved.'),row([
     {label:'Confirm close',id:`support:close-yes:${t.closeConfirmation.nonce}`,style:STYLE.DANGER},
     {label:'Cancel',id:'support:close-cancel'},

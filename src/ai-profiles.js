@@ -28,7 +28,7 @@ function applyProfile() {
   const profile=store.data.aiProfiles?.[store.data.activeAi];
   config.aiProvider='deepseek';config.aiBase='https://api.deepseek.com';config.aiModel='deepseek-flash';
   config.ticketAiEnabled=store.data.ticketAiEnabled!==false;
-  config.aiVision=true;config.aiKey=profile?.key || '';config.aiEnabled=config.ticketAiEnabled&&!!profile;
+  config.aiKey=profile?.key || '';config.aiEnabled=config.ticketAiEnabled&&!!profile;
   config.activeAiName=profile?.name || '';
   config.revision=(config.revision || 0)+1;
 }

@@ -2,10 +2,11 @@ import { randomBytes } from 'node:crypto';
 import { Routes } from '@discordjs/core';
 import { config } from './config.js';
 import { askAI } from './ai.js';
-import { accountSummary } from './account.js';
+import { resetHwid } from './account.js';
 import { store, isOwner, reserveAiCall } from './settings.js';
 import { safeLog, signTicket, matches, redact } from './security.js';
 import { describeAttachments } from './attachments.js';
+import {storeUpload,markUploadsClosed,auditSupport} from './support-storage.js';
 import { archiveTranscript, privateLogChannel } from './transcripts.js';
 import { FLAGS, card, v2Private, notice, textsOf, ticketPanel, ticketUsesAi, ticketModal, field, PROBLEMS, supportPanel, supportPanelFiles } from './ui.js';
 
@@ -23,6 +24,8 @@ export function rememberChannel(ch) {
   else channels.delete(ch.id);
 }
 export function forgetChannel(id) {
+  const removed=store.data.tickets[id];
+  if(removed?.ticketId)markUploadsClosed(removed.ticketId).catch(e=>safeLog('[upload-close]',e));
   channels.delete(id); clearTimeout(pending.get(id)); pending.delete(id);
   delete store.data.tickets[id]; store.save().catch(e => safeLog('[store-delete]', e));
 }
@@ -51,7 +54,11 @@ async function setAi(id, t, on) {
   await store.save();
 }
 const discordName = u => u?.username ? `${u.global_name ? u.global_name+' (@' : '@'}${u.username}${u.discriminator&&u.discriminator!=='0'?'#'+u.discriminator:''}${u.global_name?')':''}` : 'Unknown user';
-const openTicketOf = owner => Object.keys(store.data.tickets).find(id => store.data.tickets[id].owner === owner);
+const openTicketsOf = owner => Object.keys(store.data.tickets).filter(id => store.data.tickets[id].owner === owner);
+async function openTicketLimit(owner){
+ for(const id of openTicketsOf(owner)){try{await rest.get(Routes.channel(id));}catch(e){if(e.status!==404)throw e;forgetChannel(id);await store.save();}}
+ const ids=openTicketsOf(owner);return ids.length>=config.ticketUserMaxOpen?ids[0]:null;
+}
 function isStaff(member) {
   if (isOwner(member?.user?.id)) return true;
   const perms = BigInt(member?.permissions || '0');
@@ -101,8 +108,8 @@ export async function onInteraction(i) {
     return finish(i, notice('Panel posted', 'Customers can open tickets here.'));
   }
   if(i.type===3&&i.data?.custom_id==='support:open') {
-    const existing=openTicketOf(user.id);
-    if(existing){try{await rest.get(Routes.channel(existing));return reply(i,notice('Existing ticket',`Continue in <#${existing}>.`));}catch(e){if(e.status!==404)throw e;forgetChannel(existing);await store.save();}}
+    const existing=await openTicketLimit(user.id);
+    if(existing)return reply(i,notice('Ticket limit reached',`You can have ${config.ticketUserMaxOpen} open tickets. Continue in <#${existing}>.`));
     return rest.post(Routes.interactionCallback(i.id,i.token),{body:{type:9,data:ticketModal()}});
   }
   if(i.type===5&&i.data?.custom_id==='support:form') {
@@ -114,6 +121,21 @@ export async function onInteraction(i) {
     finally { opening.delete(user.id); }
   }
   const action=i.data?.custom_id;
+  if(i.type===3&&action?.startsWith('support:hwid:')){
+    const id=i.channel?.id??i.channel_id,t=store.data.tickets[id],confirmation=t?.hwidConfirmation;
+    if(!t||t.owner!==user.id||!confirmation||action!==`support:hwid:${t.ticketId}:${confirmation.nonce}`||i.message?.id!==confirmation.message||confirmation.expires<Date.now()||t.closing)return reply(i,notice('Confirmation unavailable','Only the ticket owner can use a fresh reset confirmation.'));
+    await rest.post(Routes.interactionCallback(i.id,i.token),{body:{type:6}});
+    if(controls.has(id))return;controls.add(id);
+    try{
+      if(await ticketOf(id)!==t||t.hwidConfirmation!==confirmation||confirmation.expires<Date.now()||t.closing)return;
+      delete t.hwidConfirmation;await store.save();
+      await rest.patch(Routes.channelMessage(id,confirmation.message),{body:{flags:FLAGS.V2,components:[card(notice('PC reset','Checking your account…'))],allowed_mentions:{parse:[]}}});
+      let result;
+      try{await auditSupport(t.ticketId,t.owner,'tool',{name:'reset_hwid_confirmed',stage:'requested'});result=await resetHwid(t.owner);await auditSupport(t.ticketId,t.owner,'tool',{name:'reset_hwid_confirmed',result});}catch{result={ok:false,reason:'UNAVAILABLE'};}
+      const text=result.ok?'Your PC link was reset. Open Lithium on the PC you want to use.':result.reason==='COOLDOWN'?`A reset is not available yet.${result.next_reset_at?' Next reset: '+result.next_reset_at:''}`:result.reason==='NO_PLAN'?'You need an active plan before resetting your PC link.':result.reason==='NO_DEVICE'?'There is no linked PC to reset.':'The reset could not be verified. Request staff before trying again.';
+      await rest.patch(Routes.channelMessage(id,confirmation.message),{body:{flags:FLAGS.V2,components:[card(notice('PC reset',text))],allowed_mentions:{parse:[]}}});
+    }finally{controls.delete(id);}return;
+  }
   if (i.type === 3 && (['support:human','support:close','support:close-cancel'].includes(action)||action?.startsWith('support:close-yes'))) {
     const id=i.channel?.id??i.channel_id,t=store.data.tickets[id];
     if(!t||(t.owner!==user.id&&!isStaff(i.member))||!t.headerId||i.message?.id!==t.headerId)return reply(i,notice('Not allowed','Use the controls in this ticket’s original panel. Only its owner or staff can use them.'));
@@ -150,11 +172,8 @@ export async function onInteraction(i) {
 const VIEW = 1024n, SEND = 2048n, EMBED = 16384n, ATTACH = 32768n, HISTORY = 65536n, MANAGE = 16n;
 const ALLOW = String(VIEW | SEND | EMBED | ATTACH | HISTORY);
 async function openTicket(i, user) {
-  const existing = openTicketOf(user.id);
-  if (existing) {
-    try { await rest.get(Routes.channel(existing)); return notice('Existing ticket', `Continue in <#${existing}>.`); }
-    catch(e) { if (e.status === 404) { forgetChannel(existing); await store.save(); } else throw e; }
-  }
+  const existing = await openTicketLimit(user.id);
+  if(existing)return notice('Ticket limit reached',`You can have ${config.ticketUserMaxOpen} open tickets. Continue in <#${existing}>.`);
   const kind=field(i.data,'kind')?.values?.[0]??field(i.data,'kind')?.value;
   const details=String(field(i.data,'details')?.value||'').trim();
   if(!Object.hasOwn(PROBLEMS,kind)||details.length>1500||(kind==='other'&&!details))return notice('Tell us the issue','Choose an issue type. If you choose Other, add a short description.');
@@ -186,46 +205,64 @@ export async function onMessage(m) {
   if (m.author.id !== t.owner) { if (await staffMessage(m)) await setAi(m.channel_id, t, false); return; }
   if (t.ai && t.aiMode!==false && config.aiEnabled) answerSoon(m.channel_id);
 }
-function answerSoon(id, delay = config.aiCooldownMs) {
+function answerSoon(id, delay = Math.max(4000,config.aiCooldownMs)) {
   if (stopping) return;
   clearTimeout(pending.get(id));
   pending.set(id, setTimeout(() => { pending.delete(id); const op = runAnswer(id); aiOperations.add(op); op.catch(e => safeLog('[answer]',e)).finally(()=>aiOperations.delete(op)); }, delay));
 }
 export async function runAnswer(id) {
   if (stopping) return;
-  if (busy.has(id) || busy.size >= 2) return answerSoon(id, 10000);
+  if (busy.has(id) || busy.size >= 1) return answerSoon(id, 10000);
   busy.add(id);
   const typing = setInterval(() => rest.post(Routes.channelTyping(id)).catch(()=>{}), 8000);
   try {
     const t = await ticketOf(id);
     if (!t?.ai || t.aiMode===false || t.closing || !t.consent || !config.aiEnabled || !config.aiKey) return;
+    t.ticketId ||= randomBytes(8).toString('hex');
     const generation = t.generation || 0, revision = config.revision || 0;
     const convo = await conversation(id, t);
+    if(t.attachmentNotice&&t.headerId)await refreshTicketPanel(id,t);
     if (convo.at(-1)?.role !== 'user') return;
     if(t.initialText&&convo.length===1&&convo[0].content===t.initialText&&(!t.hasOpeningDescription||t.openingAnswered))return;
+    if(t.lastReplyAt&&Date.now()-t.lastReplyAt<4000)return answerSoon(id,4000-(Date.now()-t.lastReplyAt));
     if (!t.ai || t.closing || stopping || !config.aiEnabled || (t.generation || 0) !== generation || (config.revision || 0) !== revision) return;
     if (!await reserveAiCall(t)) {
       await requestStaff(id,t).catch(e=>{safeLog('[staff-request]',e);t.panelErrorType='ai';t.panelError='AI limit reached. Please use Request staff.';});await store.save();await refreshTicketPanel(id,t);return;
     }
     t.openingAnswered=true;await store.save();
-    const answer = await askAI(convo, t.share ? await accountSummary(t.owner) : null);
+    const isCurrent=()=>!stopping&&store.data.tickets[id]===t&&t.ai&&!t.closing&&config.aiEnabled&&(t.generation||0)===generation&&(config.revision||0)===revision;
+    const handoff=async()=>{if(!isCurrent())return;await requestStaff(id,t);await refreshTicketPanel(id,t);};
+    const answer = await askAI(convo, {owner:t.owner,ticketId:t.ticketId,displayName:t.ownerName,isCurrent,
+      onGuard:async()=>{await handoff();t.panelErrorType='ai';t.panelError='I can help with your own Lithium support issue. Staff can review this request safely.';await store.save();await refreshTicketPanel(id,t);},
+      escalate:handoff,
+      sendDownload:async d=>{if(!isCurrent())throw new Error('Ticket changed');await rest.post(Routes.channelMessages(id),{body:{flags:FLAGS.V2,components:[card([{type:10,content:`${d.name}${d.sha256?'\nSHA-256: `'+d.sha256+'`':''}\nLink valid for 15 minutes (external public downloads do not expire).`},{type:1,components:[{type:2,style:5,label:'Download',url:d.url}]}])],allowed_mentions:{parse:[]}}});},
+      confirmHwidReset:async()=>{
+        if(!isCurrent())throw new Error('Ticket changed');
+        if(t.hwidConfirmation?.expires>Date.now())return;
+        const nonce=randomBytes(8).toString('hex');
+        const message=await rest.post(Routes.channelMessages(id),{body:{flags:FLAGS.V2,components:[card([{type:10,content:'Reset your linked PC? Only you can confirm. Your plan and the three-day reset cooldown will be checked.'},{type:1,components:[{type:2,style:4,label:'Confirm PC reset',custom_id:`support:hwid:${t.ticketId}:${nonce}`}]}])],allowed_mentions:{parse:[]}}});
+        t.hwidConfirmation={nonce,message:message.id,expires:Date.now()+300000};await store.save();
+      }
+    });
     const current = await ticketOf(id);
     if (stopping || !current?.ai || current.closing || !config.aiEnabled || (current.generation || 0) !== generation || (config.revision || 0) !== revision) return;
     if (!answer) {await requestStaff(id,t).catch(e=>{safeLog('[staff-request]',e);t.panelErrorType='ai';t.panelError='AI is unavailable. Please use Request staff.';});await store.save();await refreshTicketPanel(id,t);return;}
-    await rest.post(Routes.channelMessages(id),{body:{content:redact(answer).slice(0,1900),allowed_mentions:{parse:[]}}});
+    await rest.post(Routes.channelMessages(id),{body:{content:answer.slice(0,1900),allowed_mentions:{parse:[],users:[t.owner]}}});
+    t.lastReplyAt=Date.now();await store.save();
   } finally { clearInterval(typing); busy.delete(id); }
 }
 async function conversation(id, t) {
   // Keep legacy opening descriptions, but new tickets start with the customer's first message.
   const msgs = await rest.get(Routes.channelMessages(id), {query: new URLSearchParams({limit:'100'})});
-  const recent = []; let budget = 18000, attachmentBudget = 3;
+  const recent = []; let budget = 18000, attachmentBudget = 4;t.attachmentNotice='';
   for (const m of msgs.filter(m => m.id !== t.headerId).slice(0,20)) {
     if (budget <= 0) break;
     if (m.author?.id === t.owner && !m.author.bot && !m.webhook_id) {
-      const desc = attachmentBudget ? await describeAttachments((m.attachments || []).slice(0,attachmentBudget)) : {text:'',images:[]};
+      const desc = attachmentBudget ? await describeAttachments((m.attachments || []).slice(0,attachmentBudget),{storeUpload:(a,b,mime)=>storeUpload(t.ticketId,a,b,mime)}) : {text:'',images:[]};
+      if((m.attachments?.length||0)>4||/Attachment refused|could not be read/.test(desc.text))t.attachmentNotice='Some attachments could not be accepted. Use PNG, JPEG, WebP, GIF, TXT or LOG files up to 8 MB, at most four per message. Staff can review unsupported files.';
       attachmentBudget -= Math.min(attachmentBudget, m.attachments?.length || 0);
       const content = redact((m.content || '') + desc.text).slice(0,Math.min(budget,6000)); budget -= content.length;
-      recent.push({role:'user', content:desc.images.length ? [{type:'text',text:content || 'Customer screenshot'},...desc.images] : content || '[attachment]'});
+      recent.push({role:'user',screenText:(m.content||'')+'\n'+(desc.screenText||''), content:desc.images.length ? [{type:'text',text:content || 'Customer screenshot'},...desc.images] : content || '[attachment]'});
     } else if (m.author?.id === botId) {
       const first = textsOf(m.components)[0];
       if(m.content){const content=redact(m.content).slice(0,Math.min(budget,1900));budget-=content.length;recent.push({role:'assistant',content});}
@@ -249,6 +286,7 @@ async function closeTicket(id,t,actor,actorName) {
     await archive(rest,id,t.owner,actor,{ticketId:t.ticketId,ownerName:t.ownerName,actorName});
     const after = await rest.get(Routes.channelMessages(id),{query:new URLSearchParams({limit:'1'})});
     if (!latest.length || latest[0].id !== after[0]?.id) throw new Error('Ticket changed during archiving; retry');
+    await markUploadsClosed(t.ticketId);
     await rest.delete(Routes.channel(id),{reason:'Ticket archived and closed'}); forgetChannel(id); await store.save();
   } catch(e) {
     t.closing=false;

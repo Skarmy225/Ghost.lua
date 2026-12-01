@@ -1,82 +1,113 @@
-# Lithium Support 1.2
+# Lithium Support
 
-Current deployment uses temporary storage by the owner's choice. Updates preserve a captured encrypted baseline; later Discord changes can still be lost on redeploy. No paid disk is attached.
+Private Discord support tickets, DeepSeek assistance, owner-only management panels and private GitHub transcripts. This upgrade is prepared on `support-bot`, based on the working `lithium-support-replacement` branch. It has **not been deployed**, and its Supabase migration has **not been applied**.
 
-Support-only replacement prepared for Northflank service `ghost-bot`, project `ghostbot`, team `skelet0narmys-team`, Default environment. Management owner: `863853067460018186`. Original uploaded ZIP is preserved. This repository supplies the existing live service.
+## What stays the same
 
-## What it does
+- The existing Discord application and Northflank `ghostbot / ghost-bot` service are reused. Lithium-Auth, website billing, role sync, and existing plans are untouched.
+- Only `/admin` and `/panel` appear as slash commands. `/admin` opens the persistent owner-only button interface; `/panel` explicitly publishes a help panel. Startup never publishes panels.
+- Functions → Ticket support contains ticket setup/settings, AI setup/settings, AI On/Off, and Knowledge / integrations → Reload knowledge. The latter replaces the spec's extra `/support reload` command to preserve the two-command requirement.
+- Ticket setup shows current selections and permission checks. AI keys remain named, encrypted, editable and hidden. Bot avatar/banner upload retains private Discord modal support.
+- AI-off tickets are ordinary staff tickets. Staff takeover stops pending replies. Request staff and close confirmation update the original ticket panel. Tickets are deleted only after successful archival.
+- Transcript logs remain one line with **View transcript** and **Download** buttons. The private `lithium-transcripts` branch stores TXT/JSON. Replay creates a temporary private read-only channel; downloads are private attachments.
 
-Private AI tickets with a simple issue form (three common types and Other), optional descriptions for listed types, short plain-text AI replies after customer messages, human takeover, GitHub transcripts before deletion, and persistent owner-controlled Discord management.
+## How support now works
 
-## First deployment
+The bot identifies the ticket owner from its signed Discord ticket record. Only that owner's messages and uploads become customer input; staff messages continue to stop AI automatically. `askAI` also supports explicitly labelled staff-note context, but the live ticket flow deliberately preserves human takeover instead of forwarding staff discussion.
 
-1. Use Node 24. The Dockerfile runs as `node:node`, installs from the lockfile, and exposes port 8080 for a private HTTP health check.
-2. Set `DISCORD_TOKEN`, `DISCORD_APP_ID`, `DISCORD_GUILD_ID`, `BOT_OWNER_IDS`, `CONFIG_MASTER_KEY`, `DATA_DIR=/data`, and `PORT=8080` privately in the host. Generate a new base64 32-byte master key; keep a separate private recovery copy. Never put tokens or master keys in Git or chat.
-3. Attach a single-read/write persistent volume at `/data`, writable by UID/GID 1000. Run exactly one instance with no overlapping/rolling replicas. The application refuses a second writer to the same data directory. Separate disks cannot coordinate writers, so never run two copies against Discord.
-4. In the Discord developer portal enable Message Content Intent; leave Interactions Endpoint URL empty. Invite with `bot` and `applications.commands` scopes. Grant only Manage Channels, View Channels, Send Messages, Embed Links, Attach Files and Read Message History. Do not grant Administrator to the bot.
-5. Create a support staff role, ticket category and private ticket-log text channel. Explicitly deny View Channel to @everyone on the log channel and allow only staff, the bot and approved owners; administrators always bypass these restrictions. If the owner is not a server administrator, grant this owner access to the support commands in Server Settings > Integrations.
-6. Run `/admin`, choose Tickets, and select the staff role, ticket category, and private transcript channel. Maintenance contains Status.
-7. Add a named DeepSeek key and verified support notes. Test with a private staff ticket before enabling AI. The first saved key enables AI automatically; confirm that customers understand what is shared before adding it.
-8. Run `/panel` in the customer-facing channel. Run the live acceptance checklist in `MIGRATION.md`.
+Each reply uses up to 20 conversation turns, relevant top-six knowledge passages, and current owner support notes. Customer/log/OCR text is escaped and wrapped as untrusted data. The provider receives no bot token, API key, service credential, DB schema, raw HWID, or full account license key/email. Raw screenshots are visual input and **can contain visible secrets**: users must hide them before upload. This is not a zero-leak guarantee or a promise that a model cannot be tricked.
 
-For a local test, run `node tools/bootstrap.mjs` to create a private `.env` with a random master key. Fill in the IDs/token privately, set `DATA_DIR=./data`, then `npm ci --ignore-scripts` and `npm run dev`. Do not run locally while the hosted bot is using the same Discord application.
+DeepSeek can request these bot-controlled tools, at most four times per answer:
 
-## Discord commands
+| Tool | Bot-enforced boundary |
+| --- | --- |
+| `get_my_account` | Discord-owner identity lookup; plan, expiry, PC presence/times, masked keys/email only |
+| `get_my_orders` | Last five owner purchases; plan/date/redeemed state/masked order ID; no full key |
+| `get_service_status` | Fixed published status/changelog files; ten-minute cache; static literal parser, no JavaScript execution |
+| `search_knowledge` | Approved public pages, approved public Discord pins, team notes; six relevant chunks |
+| `get_download` | Exists only when approved downloads are configured; plan checks; bot sends link button; model never receives signed URL |
+| `request_hwid_reset` | Shows a five-minute, owner/message/ticket-bound one-use confirmation; AI cannot call reset RPC directly |
+| `escalate_to_staff` | Existing private staff alert and ticket handoff; invalidates pending AI reply |
 
-- `/admin`: opens or refreshes the same public control panel in the channel where you explicitly run it. Startup never posts panels. Controls check the configured owner on every interaction; no temporary navigation sessions.
-- Home has two buttons: Bot and Functions.
-- Bot > Setup: website configuration. Bot > Settings: panel colour. Maintenance holds backups, recent changes and ticket recovery.
-- Functions > Ticket support > Ticket setup: one dashboard with role/category/log selectors, current values, readiness checks, transcript privacy and bot permission checks. Settings opens one form for maximum open tickets and per-person opening cooldown.
-- Functions > Ticket support > AI setup: named keys, select/add/edit/delete. Settings opens one form for daily calls, replies per ticket, reply delay and support instructions.
-- Key and setting forms are private, owner/channel-bound, expire in five minutes and cannot be replayed. Secret fields are never prefilled or echoed.
-- `/panel`: explicitly posts the supplied Lithium banner panel with Open ticket, Dashboard and Docs. Open ticket shows issue type and an optional description (required for Other). With AI enabled, a supplied description receives the first AI reply automatically; without a description, AI waits for the customer's message.
-- Functions > Ticket support has one green AI: On / red AI: Off button. It saves the choice independently of named keys, pauses pending/in-flight AI replies when switched off, and edits tracked help/ticket panels in place. AI-off tickets contain only normal close controls and notify the staff role on opening. Tickets opened in staff-only mode remain staff-only if AI is enabled later; existing AI tickets resume their controls, preserving any staff takeover.
-- Screenshot reading is automatic with the selected DeepSeek key. Only the ticket owner's own PNG/JPEG/WebP uploads are sent, with at most three attachments per answer and 2 MB per image. The full image is shared with DeepSeek at high detail; visible secrets cannot be redacted before image processing. Customers should crop or hide sensitive information. Image input uses normal provider token billing. Blurry text must be clarified rather than guessed. Staff, webhook and bot uploads are excluded; normal text chat still works.
-- Transcript text is committed to the private `lithium-transcripts` branch of `Skarmy225/Ghost.lua`, using a dedicated repository deploy key mounted at `/run/lithium/github-archive-key`. SSH host keys are verified. No personal GitHub token is stored in the bot.
-- The private log shows ticket reference, owner username and closer username on one line, with View transcript and Download buttons. Download verifies staff/owner access and returns the archived TXT as a private Discord attachment; large files are compressed to TXT.GZ, subject to Discord's attachment limit. No GitHub link is shown. Archive or log failures retain the ticket. Attachment links may expire; attachment binaries are not copied to GitHub.
-- Request staff stops AI without a private confirmation message, alerts the role in the private staff log once, and edits the original ticket panel to show the notification beneath its buttons. Close confirmation and Cancel also stay inside that panel. Confirmation is actor-bound, expires after two minutes, and cannot be reused. Closing disables controls and freezes normal senders; deletion happens only after archive and log success. Failures restore permissions and show the error in the original panel without posting another ticket message.
-- Admin navigation edits its existing message. Forms stay private, and recovery backups are sent privately rather than exposing encrypted credential state on the shared panel.
-- Profile image forms accept Discord's private ephemeral-attachment paths as well as ordinary attachments, while retaining the two-host HTTPS allowlist, no redirects and the 4 MB streaming cap.
+Only a valid customer button click invokes the existing `reset_hwid_for(p_user)` RPC. The database's existing three-day cooldown is authoritative. No new reset function is introduced. If account lookup fails or is unlinked, the bot reports that honestly. Account email is derived from the latest owner purchase when available; the listed schema has no safe auth-profile email endpoint.
 
-DeepSeek is fixed for this deployment with a preset model and bounded usage defaults. A key name labels a saved credential; it is not an AI model name. The opening panel discloses DeepSeek assistance before the customer opens a ticket. The AI waits for the customer's first message. API keys travel through Discord's form submission and are stored encrypted; they are not prefilled, echoed, or placed in audit records. Users should not send secrets in ordinary messages.
+The prompt starts with the spec's supplied rules, with the current Request staff label, screenshot handling, security-warning restrictions and short-answer guidance appended. Responses use temperature 0.2 and at most 600 output tokens. A reply has a 45-second provider/tool deadline. The bot does not generate scripts, bypass anti-cheat, disable security software, issue refunds or modify purchases/plans.
 
-Support notes provide verified product instructions and known fixes to the AI on each answer. They do not execute commands. Supabase is an optional, currently disabled account lookup, not a requirement for ticket support. New tickets never share account data. The dashboard link is only a website shortcut, not an AI API URL.
+## Setup before activating this upgrade
 
-## Persistence, backup and recovery
+1. Keep the existing running service unchanged until this branch and the SQL migration are reviewed. Back up the current encrypted state and keep `CONFIG_MASTER_KEY` separately. Temporary Northflank disk still loses changes on unseeded redeploy; no paid volume was added.
+2. Review `supabase/migrations/202612010001_support_ai_security.sql` in the specified Lithium project. It creates private audit/upload/usage tables, an atomic quota RPC, and the private `ticket-uploads` bucket. It does not redefine the HWID reset RPC or change customers' plans. **Do not apply it to a different project.**
+3. After migration approval, provision the project service credential privately in Northflank as `SUPABASE_SERVICE_ROLE_KEY`. Never paste it into chat or Discord. Backend calls are pinned to `https://osavauxqnqfecpxahwgp.supabase.co`; changing the legacy URL setting cannot redirect this credential.
+4. Choose the public Discord channels for knowledge and add their real IDs in `knowledge.config.json`. Staff, admin, test, ticket and log channels are excluded, even if configured. The default list is empty because no channel selection is assumed. The local read-only Discord lookup returned network error 40333 during this implementation, so live channel validation remains pending.
+5. Add approved releases to `downloads.json`. It is intentionally empty: no installer path/hash was invented. Use exact SHA-256 values for stored releases. Keep release buckets private and grant only the needed server access.
+6. Run `npm ci --ignore-scripts`, `npm test`, and `npm run check` with Node 24. Build with `docker build -t lithium-support .` where Docker is available. Docker is unavailable in this workspace, so the actual image build remains unverified.
+7. After explicit deployment approval, preserve the current encrypted settings/tickets and both runtime files (state seed and GitHub deploy key), build this branch, then use test channels for click-through validation. Do not publish production panels automatically.
 
-`/data/state.enc.json` holds AES-256-GCM authenticated encrypted settings, ticket registrations, consent, generation counters, AI attempt counts, short ticket-opening text and the last 100 setting audit records. The master key is kept separately in host secrets. Corrupt data or a wrong master key stops startup instead of silently discarding settings. The scope includes the application and guild IDs.
+Without the backend credential, account/reset tools report unavailable; durable Supabase audit, upload retention and database quotas are inactive. Ticket AI still works with encrypted local per-user quotas and in-memory attachment processing. A configured backend failure fails closed for quota reservation/account actions and is never represented as success. The integration panel distinguishes credential presence from a validated backend.
 
-Back up the state file and master key separately. Shut down the old process before restoring the file. Do not change the encryption key or IDs without an explicit data migration. A healthy shutdown removes `/data/writer.lock`. After a hard kill or host outage, the lock may remain: stop every instance, confirm no process uses that volume, remove only `writer.lock`, and restart. Never remove it to allow concurrent writers. This recovery needs hosting access because an offline bot cannot process Discord commands.
+## Knowledge and downloads
 
-Role/category changes apply to new tickets. Review existing ticket and log permissions manually before retiring a staff role. Restarting preserves ticket settings and counters, but cannot reconstruct registrations if the persistent disk is lost. Old unsigned ticket topics from another installation are not imported automatically.
+Edit `knowledge.config.json`; approved site URLs must use HTTPS on exactly `lithium-exec.com`, without redirects or query strings. The default pages are home, docs, terms and privacy. Add other verified public pages when appropriate. Example public channel entry:
 
-## Account lookup (optional)
+```json
+{"id":"REPLACE_WITH_PUBLIC_CHANNEL_ID","name":"rules","purpose":"Server rules","include_pins":true}
+```
 
-Disabled by default. Do not use a Supabase service-role/secret key: those have excessive privilege. This version accepts only a JWT declaring a dedicated `lithium_support_reader` role. That name is a safeguard, not proof of safe database grants or token validity; Supabase verifies signatures.
+The index strips scripts/styles/navigation and chunks text into about 800 characters with overlap. Plain-JavaScript BM25 scoring boosts team notes. It refreshes at startup, every six hours, and from the owner-only Reload knowledge button. Team support instructions in AI settings take effect immediately. Public channel permissions are checked before reading pins. Source failures are counted in the admin panel.
 
-Before enabling, a database administrator must provision and verify SELECT-only access to the necessary entitlement columns and execute access to the existing read-only `find_user_by_discord_id(p_discord)` RPC, with no unrelated tables or write functions. It expects that RPC to return a `user_id`, and `entitlements` to expose `user_id`, `plan`, `expires_at`, `hwid_bound_at`, `hwid_reset_at`, `hwid_last_seen_at`. The actual Lithium schema and grants have not been inspected. Ask the developer to validate this integration first. Ticket support works without it.
+`downloads.json` is an array. A stored item requires a private storage bucket/object path, a real digest and explicit plans. Example structure (replace the digest; this placeholder is not valid):
 
-## Bounded operation and privacy
+```json
+[
+  {"id":"installer","name":"Lithium installer","path":"releases/Lithium-Setup.exe","sha256":"REPLACE_WITH_REAL_SHA256","plans":["free","starter","pro","lifetime"]},
+  {"id":"vcredist","name":"VC++ Runtime (Microsoft)","url":"https://aka.ms/vs/17/release/vc_redist.x64.exe","plans":["*"]}
+]
+```
 
-- Transcripts paginate every message, split into ~1.5 MB files, newest first. At 64 MB the operation stops and retains the channel. A failed upload or changed channel also retains the ticket. Partial upload parts may remain after a failure. Ordinary participants are frozen during closure; server administrators can bypass permissions.
-- Attachment links in transcripts can expire. This is a text transcript, not a permanent backup of attached binaries. Export required attachments separately before closure.
-- AI gets the saved opening description plus a recent context window (up to 20 messages and about 18,000 text characters), rather than an unbounded history. Full channel history remains in Discord until closure and in the transcript afterwards. No automatic long-term AI summarization is included.
-- Up to three recent attachments per answer: text/log/JSON/CSV files <=64 KB, cropped to 6,000 characters; PNG/JPEG/WebP <=2 MB with signature checks when `aiVision=true`. Vision requires a provider/model supporting OpenAI-format image input. Unsupported or expired files are marked unreadable, never silently described as understood. Attachments are sent directly in the ticket channel.
-- AI requires a saved active key. The opening panel discloses AI use before the customer clicks Open ticket. Account sharing stays off. Submitted material is sent to the selected provider according to that provider's retention policy. Redaction catches common credential patterns, not every possible secret, personal detail or text embedded in an image.
-- Default limits: 20 attempted provider calls per ticket, 100/day (UTC), two concurrent AI operations, 700 output tokens/call, one ticket/user, one creation per user/minute, and 100 open tickets. Failed attempts count. Configure the provider's own spending cap as well; request counts are not dollar limits.
-- AI has no tools, write-capable account functions, shell access or management credentials in its prompt. Prompt instructions reduce abuse but cannot guarantee correct or injection-proof answers. Refunds, payments, security warnings and uncertain claims belong with staff.
-- Knowledge files reload per answer. Owner `supportNotes` changes take effect without redeploy. Product claims from the original draft were replaced with conservative notes pending your approval.
+Stored download links expire after 15 minutes. Public Microsoft/external links inherently do not expire. SHA-256 is shown for configured hashes; the bot does not invent a hash or claim that a digest alone proves software safety. Signed links appear only in bot-authored controls, not model text or audit records. Private transcript downloads use their separate staff-only archive workflow.
 
-## Validation
+## Uploads and retention
 
-`npm run check`, `npm test`, and `npm audit --omit=dev` passed locally on 2026-11-30 (22 tests, zero known dependency advisories). See `SECURITY-REVIEW.md`. No real Discord messages, tickets or paid AI requests were used. Docker build, actual permissions, provider compatibility and Northflank volume persistence remain to be tested live.
+Accepted: PNG, JPEG, WebP, GIF, TXT and LOG, at most 8 MiB each and four files per message. The reply image context is also capped at four total. Unsupported extensions/oversized metadata are rejected without downloading the body; accepted extensions still require matching signatures or strict non-binary UTF-8. Only Discord CDN attachment paths are fetched, with no redirects. Profile-image uploads retain their separate 4 MB ephemeral-path allowance.
 
-## AI request and transcript replay
+Logs retain the last 300 lines within text budgets, with license keys, tokens, emails, IPs, encoded secret-like blobs and Windows usernames redacted. Originals go only to private storage when configured. Storage paths are ticket-scoped and content-addressed. Closing records retention before deleting the Discord channel; cleanup runs hourly and removes files after at most 30 days. External Discord channel deletions attempt the same closure record; operators must reconcile orphaned open-ticket metadata after downtime. GitHub transcript retention is separate and is not changed by upload cleanup.
 
-The active named key authenticates HTTPS POST requests to `https://api.deepseek.com/chat/completions`; it is not inserted into the prompt. Preset model `deepseek-flash`, temperature 0.3, thinking disabled, maximum response 250 tokens, request timeout 45 seconds. The Discord token and repository deploy key are never sent to DeepSeek.
+`AI_VISION=true` uses native `deepseek-flash` image input. `AI_VISION=false` uses English Tesseract OCR in an isolated, timed worker. The added `tesseract.js` dependency is solely for this required fallback; no vector database or extra hosting service was added. OCR may require downloading English language assets, and its real memory use must be tested on the small Northflank plan. Declared image dimension limits and one-at-a-time AI execution reduce resource pressure. No compute upgrade was applied.
 
-Each request includes the system support/safety instructions, up to 12,000 characters from knowledge.md plus saved support notes (up to 3,500), the opening issue/description, and recent customer/bot messages. The bot fetches the latest 100 Discord messages and considers the newest 20 before filtering for the customer and bot; recent text has an 18,000-character budget, customer text up to 6,000 per message and ordinary bot replies up to 1,900. Up to three attachments are considered per answer. TXT/LOG/JSON/CSV files must be at most 64 KB and contribute at most 6,000 characters each. Image reading is off in the fixed DeepSeek profile. The website is a literal reference only, not a browsing integration. New tickets never share account information. Archives and other tickets are never used as AI context. Staff participation or human takeover cancels AI; configured call limits count attempts, including provider errors.
+Official references checked on 2026-12-01: [DeepSeek vision](https://api-docs.deepseek.com/guides/vision/), [DeepSeek tool calls](https://api-docs.deepseek.com/guides/tool_calls/), [Discord channel pins](https://docs.discord.com/developers/resources/message#get-channel-pins).
 
-New archives contain a readable TXT file and a structured JSON snapshot in one Git commit. The log message gains a signed View transcript button. Support staff can click it to create a private read-only channel in the configured ticket category, with archived names, available avatars, original timestamp labels, content, embed text and attachment links. It is an explicitly labelled replay; Discord assigns new message IDs/timestamps and webhook messages retain the app indicator. Buttons from old conversations are not reactivated. Expired attachment/avatar links cannot be recreated. Legacy TXT archives can be replayed as text without claiming original avatars/layout. At most three views are open at once; they can be closed by the viewer/owner and expire after 30 minutes. Replay channels do not feed the AI. No view is created automatically.
+## Environment reference
 
-Bot > Avatar and banner offers global and per-server image uploads. A server avatar/banner overrides the global image; no image changes until an owner uploads a supported file. The application icon is separate from the bot user profile.
+After bootstrap, existing encrypted Discord settings override their matching defaults. Service credentials, the encryption key and advanced source/security configuration are operator settings, not customer-facing forms.
+
+| Variable | Purpose / default |
+| --- | --- |
+| `DISCORD_TOKEN`, `DISCORD_APP_ID`, `DISCORD_GUILD_ID` | Existing support application token and IDs; required |
+| `BOT_OWNER_IDS` | Comma-separated management owners; existing owner defaults to `863853067460018186` |
+| `CONFIG_MASTER_KEY` | Required base64 32-byte encrypted-state key; keep unchanged and back up separately |
+| `DATA_DIR`, `PORT` | State directory (`./data`; Docker `/data`) and health port (`8080`) |
+| `STAFF_ROLE_ID`, `TICKET_CATEGORY_ID`, `TICKET_LOG_CHANNEL_ID` | Initial support destinations; manage through Ticket setup |
+| `ADMIN_PANEL_CHANNEL_ID` | Optional remembered admin location; startup does not publish |
+| `AI_ENABLED`, `AI_PROVIDER`, `AI_MODEL`, `AI_API_KEY` | Legacy bootstrap; named DeepSeek profiles own active key/function state; model fixed to `deepseek-flash` |
+| `AI_VISION` | Native vision by default `true`; `false` enables OCR fallback |
+| `AI_MAX_REPLIES` | Default 20; effective hard cap 20 per ticket, including failed attempts |
+| `AI_DAILY_LIMIT` | Server-wide budget default 100, editable 1–1000; existing saved setting preserved |
+| `AI_USER_DAILY_LIMIT` | Default 30, editable 1–30 per UTC day; persistent DB counter when configured |
+| `AI_COOLDOWN_SECONDS` | Default 4; effective minimum four seconds between replies and after typing |
+| `TICKET_USER_MAX_OPEN` | Default 3, editable 1–3 simultaneous tickets per owner |
+| `GUARD_THRESHOLD` | Input screening threshold default 3, operator range 1–20; raising weakens screening |
+| `LINK_ALLOWLIST` | Default exact Lithium/Microsoft hosts and only `discord.gg/projectlithium`; no wildcard subdomains |
+| `KNOWLEDGE_REFRESH_HOURS` | Default 6, 1–168 |
+| `UPLOAD_RETENTION_DAYS` | Default 30, 1–30 after closure |
+| `SUPPORT_NOTES` | Initial support instructions; use AI settings for later changes |
+| `SITE_URL`, `BRAND_COLOR` | Default `https://lithium-exec.com`, `d7263d`; Bot setup/settings |
+| `SUPABASE_SERVICE_ROLE_KEY` | Optional backend credential, required for new account/storage/audit/reset features; fixed project only |
+| `SUPABASE_URL`, `SUPABASE_READ_ONLY_KEY` | Legacy scoped-reader integration; does not control service-role destination |
+
+The GitHub archive retains the existing fixed repo/branch, verified known-hosts file and runtime deploy key at `/run/lithium/github-archive-key`. The startup migration uses `/run/lithium/ui-seed.enc.json` only if no state exists. Do not copy secrets into Docker build arguments or source archives.
+
+## Tests and verification boundary
+
+`npm test` covers security filters/red-team inputs, local HTTP model/tool loops, malformed tool arguments, identity scope, masked account values, downloads, uploads/retention, OCR adapters, per-user quotas, owner-only reset confirmation, three-ticket limits, plus the existing ticket/admin/transcript/profile regressions. `npm run check` checks source syntax. Real OCR was tested on a locally generated image. Public website/status read-only retrieval was checked.
+
+SQL application, real Supabase identity/reset/storage operations, deployed memory use, Docker build and new Discord button click-through are **not verified**. No live reset, database migration, new panel publication or deployment was performed. See `SECURITY.md` for security boundaries and `IMPLEMENTATION.md` for the acceptance checklist.
