@@ -88,7 +88,7 @@ export async function handleTranscriptView(rest,i,load=loadTranscript,loadText=l
   const snapshot=await load(ticketId);
   if(snapshot.guildId!==config.guildId||snapshot.ticketId!==ticketId||!Array.isArray(snapshot.messages)||snapshot.messages.length>10000)throw new Error('Wrong transcript');
   const record={ticketId,actor,expires:Date.now()+30*60000,status:'loading'};
-  channel=await rest.post(Routes.guildChannels(config.guildId),{body:{name:`view-${ticketId}`,type:0,parent_id:config.ticketCategory,topic:topic(record),permission_overwrites:[
+  channel=await rest.post(Routes.guildChannels(config.guildId),{body:{name:`view・${ticketId}`,type:0,parent_id:config.ticketCategory,topic:topic(record),permission_overwrites:[
    {id:config.guildId,type:0,deny:'3072'},{id:actor,type:1,allow:'66560',deny:'2048'},{id:config.appId,type:1,allow:String(1024n|2048n|65536n|16n|536870912n|16384n|32768n)},
   ]}});
   store.data.transcriptViews[channel.id]=record;await store.save();

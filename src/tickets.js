@@ -208,7 +208,7 @@ async function openTicket(i, user) {
   store.data.ticketCooldowns[user.id] = now; await store.save();
   const slug = (user.username || 'user').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0,20);
   const overwrites = [{id: config.guildId, type: 0, deny: String(VIEW)}, {id: user.id, type: 1, allow: ALLOW}, {id: botId, type: 1, allow: String(BigInt(ALLOW) | MANAGE)}, {id: config.staffRole, type: 0, ...(config.aiEnabled&&config.aiKey?{deny:String(VIEW),allow:'0'}:{allow:ALLOW,deny:'0'})}];
-  let channel = await rest.post(Routes.guildChannels(config.guildId), {body: {name: `ticket-${slug}`, type: 0, topic: 'Lithium setup in progress', parent_id: config.ticketCategory, permission_overwrites: overwrites}});
+  let channel = await rest.post(Routes.guildChannels(config.guildId), {body: {name: `🎟️・${slug}`, type: 0, topic: 'Lithium setup in progress', parent_id: config.ticketCategory, permission_overwrites: overwrites}});
   const t = {ticketId:randomBytes(8).toString('hex'),ownerName:discordName(user),owner: user.id, aiMode:config.aiEnabled&&!!config.aiKey,ai: config.aiEnabled && !!config.aiKey, hasOpeningDescription:!!details,consent: true, share: false, aiCalls: 0, generation: 0, created: now, initialText:`Issue: ${PROBLEMS[kind].label}${details?'\n'+redact(details):''}`, headerId: null};
   store.data.tickets[channel.id] = t; await store.save();
   channel = await rest.patch(Routes.channel(channel.id), {body: {topic: topicText(channel.id, t)}}); rememberChannel(channel);
