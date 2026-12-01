@@ -28,7 +28,7 @@ export async function askAI(conversation,context={}){
  const audit=(kind,data)=>ctx.owner&&ctx.ticketId?bounded(auditSupport(ctx.ticketId,ctx.owner,kind,data,{signal})):Promise.resolve();
  try{
   const recent=conversation.slice(-20),input=recent.at(-1)?.screenText??textOf(recent.at(-1)||{content:''});
-  const screened=screenInput(input);
+  const screened=screenInput(input,{customerId:ctx.owner});
   if(screened.score>=config.guardThreshold){await audit('filter',{stage:'input',reasons:screened.reasons});await ctx.onGuard?.(screened.reasons);return null;}
   const relevant=modelKnowledge(textOf(recent.at(-1)||{content:''}));
   let system=prompt.replace('{SITE_URL}',config.siteUrl).replace('{display_name}',wrapUntrusted(safeText(ctx.displayName||'ticket owner').slice(0,80))).replace('{yes/no}','not checked; use get_my_account').replace('{short channel guide from knowledge.config.json}',wrapUntrusted(channelGuide()||'No public channels configured.','attachment'));

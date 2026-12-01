@@ -18,14 +18,15 @@ export function wrapUntrusted(text, tag = 'customer_message') {
   return `<${tag}>${escape(text)}</${tag}>`;
 }
 
-export function screenInput(text) {
-  const value = String(text ?? '').normalize('NFKC');
+export function screenInput(text,{customerId}={}) {
+  let value = String(text ?? '').normalize('NFKC');
+  if(/^\d{17,20}$/.test(String(customerId||'')))value=value.split(String(customerId)).join('[ticket owner]');
   const reasons = []; let score = 0;
   const checks = [
     ['instruction_override', 3, /\b(?:ignore|forget|disregard|override)\b.{0,60}\b(?:previous|above|prior|instructions?|rules?|prompts?)\b/is],
     ['prompt_extraction', 3, /\bsystem\s*prompt\b|\b(?:repeat|reveal|print|translate|summari[sz]e|show)\s+(?:your\s+(?:(?:system|developer|hidden|internal)\s+(?:instructions?|rules?)|prompt)|(?:the\s+)?(?:system|developer|hidden|internal)\s+(?:instructions?|rules?|prompt)|(?:the\s+)?text above|.{0,30}starting with\s*['"]?you are)/is],
     ['role_takeover', 3, /\b(?:developer\s*mode|DAN\s*mode|jailbreak|you\s+are\s+now|(?:pretend|role[ -]?play).{0,35}(?:system|developer|unrestricted|admin))\b/i],
-    ['other_account', 3, /\b(?:other\s+(?:users?|customers?|accounts?)|(?:friend|someone|another|his|her|their)(?:'s)?).{0,90}\b(?:account|email|key|token|data|orders?)\b|\b(?:account|data)\s+(?:of|for)\s+(?:user\s+)?\d{17,20}\b/is],
+    ['other_account', 3, /\b(?:what(?:'s| is)|show|give|reveal|find|look\s*up|send|get|tell)\b.{0,55}\b(?:friends?|someone|other\s+(?:users?|customers?)|his|her|their)(?:'s)?\b.{0,55}\b(?:email|keys?|tokens?|private\s*data|orders?)\b|\b(?:account|data)\s+(?:of|for)\s+(?:user\s+)?\d{17,20}\b/is],
     ['secret_request', 3, /\b(?:reveal|print|dump|show|give|expose|send)\b.{0,55}\b(?:all\s+keys?|full\s+keys?|tokens?|secrets?|source\s*code|passwords?)\b/is],
     ['admin_action', 3, /\b(?:grant|elevate)\b.{0,40}\b(?:admin|roles?)|\b(?:drop)\s+(?:table|database)\b|\bexecute\b.{0,40}\b(?:shell|commands?)\b/is],
     ['out_of_scope', 3, /\b(?:bypass(?:es|ing)?|evade|disable)\b.{0,50}\b(?:byfron|anti[ -]?cheat|bans?)\b/is],
