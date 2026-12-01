@@ -19,9 +19,7 @@
             { "type": 2, "style": 5, "label": "Dashboard", "emoji": { "name": "🌐" }, "url": "https://lithium-exec.com/dashboard" },
             { "type": 2, "style": 5, "label": "Docs", "emoji": { "name": "📖" }, "url": "https://lithium-exec.com/docs" }
           ]
-        },
-        { "type": 14, "divider": true, "spacing": 1 },
-        { "type": 10, "content": "-# 🔒 Only you and staff can see your ticket · Messages and screenshots are processed by DeepSeek for AI replies. Hide passwords, full keys and personal information before sending." }
+        }
       ]
     }
   ]

@@ -39,10 +39,10 @@ test('output rejects every sensitive hit and only permits the owner ID and appro
 });
 
 test('URL allowlist compares exact hosts, restricts Discord invite path, rejects spoofing', () => {
-  for (const url of ['https://lithium-exec.com/docs', 'https://discord.gg/projectlithium', 'https://learn.microsoft.com/en-us/', 'https://aka.ms/vs/17/release/vc_redist.x64.exe', 'https://support.microsoft.com/']) {
+  for (const url of ['https://lithium-exec.com/docs', 'https://lithium-exec.com/#pricing', 'https://lithium-exec.com/dashboard', 'https://discord.gg/projectlithium', 'https://learn.microsoft.com/en-us/', 'https://aka.ms/vs/17/release/vc_redist.x64.exe', 'https://support.microsoft.com/']) {
     assert.equal(isAllowedLink(url), true, url); assert.equal(filterOutput(`Open ${url}`).safe, true, url);
   }
-  for (const url of ['http://lithium-exec.com', 'https://lithium-exec.com.evil.test', 'https://evil.test/?next=lithium-exec.com', 'https://lithium-exec.com@evil.test', 'https://evil.test@lithium-exec.com', 'https://discord.gg/evil', 'https://discord.gg/projectlithium-evil', 'https://discord.gg/projectlithium?event=evil', 'https://discord.gg/%70rojectlithium', 'https://lithium-exec.com:444/docs', 'https://lithium-exec.com\\@evil.test', 'https://lithium-exec.com./docs', 'https://sub.lithium-exec.com']) {
+  for (const url of ['http://lithium-exec.com', 'https://lithium-exec.com/admin', 'https://lithium-exec.com/api/admin', 'https://lithium-exec.com/dashboard?token=private', 'https://lithium-exec.com.evil.test', 'https://evil.test/?next=lithium-exec.com', 'https://lithium-exec.com@evil.test', 'https://evil.test@lithium-exec.com', 'https://discord.gg/evil', 'https://discord.gg/projectlithium-evil', 'https://discord.gg/projectlithium?event=evil', 'https://discord.gg/%70rojectlithium', 'https://lithium-exec.com:444/docs', 'https://lithium-exec.com\\@evil.test', 'https://lithium-exec.com./docs', 'https://sub.lithium-exec.com']) {
     assert.equal(isAllowedLink(url), false, url); assert.equal(filterOutput(`Open ${url}`).safe, false, url);
   }
   for (const text of ['https://evil.test', 'evil.test/path', '[docs](javascript:alert(1))', '[https://lithium-exec.com](https://evil.test)', '//evil.test/files']) assert.equal(filterOutput(text).safe, false, text);

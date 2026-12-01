@@ -7,6 +7,31 @@ import {config} from './config.js';
 export const archiveRepo='Skarmy225/Ghost.lua',archiveBranch='lithium-transcripts';
 const exec=promisify(execFile);
 let queue=Promise.resolve();
+let archiveVersion=0;
+export const transcriptArchiveVersion=()=>archiveVersion;
+export function deleteAllTranscripts(){
+ const task=queue.then(()=>purgeArchive());queue=task.catch(()=>{});return task;
+}
+async function purgeArchive(){
+ const folder=await mkdtemp(join(tmpdir(),'lithium-purge-'));
+ try{
+  const check=await fetch(`https://api.github.com/repos/${archiveRepo}`,{headers:{'User-Agent':'Lithium-Archive'},signal:AbortSignal.timeout(15000),redirect:'error'});
+  if(check.status!==404)throw new Error('Private archive repository could not be verified');
+  await writeFile(join(folder,'key'),await readFile('/run/lithium/github-archive-key','utf8'),{mode:0o600});
+  await writeFile(join(folder,'hosts'),await readFile(new URL('./github-known-hosts',import.meta.url)),{mode:0o600});
+  const env={...process.env,GIT_TERMINAL_PROMPT:'0',GIT_SSH_COMMAND:`ssh -i '${join(folder,'key')}' -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile='${join(folder,'hosts')}'`};
+  const git=(...args)=>exec('git',['-c','core.hooksPath=/dev/null',...args],{cwd:folder,env,timeout:60000,maxBuffer:2_000_000});
+  await git('init','--quiet');await git('remote','add','origin',`git@github.com:${archiveRepo}.git`);
+  for(let attempt=0;attempt<3;attempt++){
+   await git('fetch','--quiet','--depth=1','origin',archiveBranch);await git('checkout','--quiet','-B',archiveBranch,'FETCH_HEAD');
+   const files=(await git('ls-files')).stdout.split('\n').filter(f=>/^ticket-[a-f0-9]{16}\.(txt|json)$/.test(f));
+   if(!files.length){archiveVersion++;return 0;}
+   for(let at=0;at<files.length;at+=100)await git('rm','--quiet','--',...files.slice(at,at+100));
+   await git('-c','user.name=Lithium','-c','user.email=lithium@users.noreply.github.com','commit','--quiet','-m','Delete all ticket transcripts');
+   try{await git('push','--quiet','origin',`HEAD:refs/heads/${archiveBranch}`);archiveVersion++;return files.length;}catch{if(attempt===2)throw new Error('Archive changed; retry deletion');}
+  }
+ }finally{await rm(folder,{recursive:true,force:true});}
+}
 export function publishTranscript(ticketId,content,snapshot){
   if(!/^[a-f0-9]{16}$/.test(ticketId))return Promise.reject(new Error('Invalid ticket reference'));
   const task=queue.then(()=>publish(ticketId,content,snapshot));queue=task.catch(()=>{});return task;
@@ -54,7 +79,11 @@ async function readArchive(ticketId,textOnly=false){
   await writeFile(join(folder,'hosts'),await readFile(new URL('./github-known-hosts',import.meta.url)),{mode:0o600});
   const env={...process.env,GIT_TERMINAL_PROMPT:'0',GIT_SSH_COMMAND:`ssh -i '${join(folder,'key')}' -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile='${join(folder,'hosts')}'`};
   const git=(...args)=>exec('git',['-c','core.hooksPath=/dev/null',...args],{cwd:folder,env,timeout:60000,maxBuffer:16384});
-  await git('init','--quiet');await git('remote','add','origin',`git@github.com:${archiveRepo}.git`);await git('fetch','--quiet','--depth=1','origin',archiveBranch);await git('checkout','--quiet','-B',archiveBranch,'FETCH_HEAD');
+  await git('init','--quiet');await git('remote','add','origin',`git@github.com:${archiveRepo}.git`);
+  await git('config','remote.origin.promisor','true');await git('config','remote.origin.partialclonefilter','blob:none');
+  await git('fetch','--quiet','--depth=1','--filter=blob:none','origin',archiveBranch);
+  await git('sparse-checkout','init','--no-cone');await git('sparse-checkout','set','--no-cone','--',`/ticket-${ticketId}.txt`,...(!textOnly?[`/ticket-${ticketId}.json`]:[]));
+  await git('checkout','--quiet','-B',archiveBranch,'FETCH_HEAD');
   if(textOnly){const bytes=await readFile(join(folder,`ticket-${ticketId}.txt`));if(bytes.length>64_000_000)throw new Error('Archive too large');return bytes;}
   let bytes;try{bytes=await readFile(join(folder,`ticket-${ticketId}.json`));}catch(e){if(e.code!=='ENOENT')throw e;const text=await readFile(join(folder,`ticket-${ticketId}.txt`),'utf8');if(Buffer.byteLength(text)>64_000_000)throw new Error('Archive too large');return legacySnapshot(text,ticketId);}if(bytes.length>64_000_000)throw new Error('Archive too large');
   const snapshot=JSON.parse(bytes.toString('utf8'));

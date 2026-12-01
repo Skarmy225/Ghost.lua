@@ -25,6 +25,7 @@ export function rememberChannel(ch) {
 }
 export function forgetChannel(id) {
   const removed=store.data.tickets[id];
+  if(removed?.staffAlertMessage&&removed.staffAlertChannel)rest.delete(Routes.channelMessage(removed.staffAlertChannel,removed.staffAlertMessage)).catch(e=>{if(e.status!==404)safeLog('[staff-alert-cleanup]',e);});
   if(removed?.ticketId)markUploadsClosed(removed.ticketId).catch(e=>safeLog('[upload-close]',e));
   channels.delete(id); clearTimeout(pending.get(id)); pending.delete(id);
   delete store.data.tickets[id]; store.save().catch(e => safeLog('[store-delete]', e));
@@ -78,7 +79,17 @@ export async function refreshTicketAiPanels(){
   if(!config.aiEnabled){for(const timer of pending.values())clearTimeout(timer);pending.clear();}
   for(const [id,t]of Object.entries(store.data.tickets)){
     if(!t.headerId||t.closing)continue;
-    try{if(await ticketOf(id)===t){await refreshTicketPanel(id,t);updated++;}}catch(e){safeLog('[ticket-panel-refresh]',e);failed++;}
+    try{if(await ticketOf(id)===t){
+      const source=await rest.get(Routes.channel(id));
+      const current=source.permission_overwrites?.find(p=>p.id===config.staffRole);
+      const quiet=!!(config.aiEnabled&&ticketUsesAi(t)&&t.ai&&!t.staffNotified);
+      if(config.staffRole&&(!current||quiet!==!!(BigInt(current.deny||0)&1024n))){
+        const overwrites=(source.permission_overwrites||[]).filter(p=>p.id!==config.staffRole);
+        overwrites.push({id:config.staffRole,type:0,allow:quiet?'0':ALLOW,deny:quiet?'1024':'0'});
+        await rest.patch(Routes.channel(id),{body:{permission_overwrites:overwrites}});
+      }
+      await refreshTicketPanel(id,t);updated++;
+    }}catch(e){safeLog('[ticket-panel-refresh]',e);failed++;}
   }
   for(const [channel,ids]of Object.entries(store.data.supportPanels||{}))for(const id of [...ids]){
     try{await rest.patch(Routes.channelMessage(channel,id),{body:{...supportPanel(),allowed_mentions:{parse:[]}},files:supportPanelFiles()});updated++;}
@@ -90,8 +101,15 @@ async function requestStaff(id,t){
   await setAi(id,t,false);
   if(!t.staffNotified){
     if(!config.staffRole)throw new Error('Staff role missing');
-    await privateLogChannel(rest,id);
-    await rest.post(Routes.channelMessages(config.logChannel),{body:{content:`<@&${config.staffRole}> Support requested in <#${id}>.`,nonce:`staff-${id}`,enforce_nonce:true,allowed_mentions:{parse:[],roles:[config.staffRole]}}});
+    const alertChannel=config.staffAlertChannel||config.logChannel;
+    const destination=await rest.get(Routes.channel(alertChannel));
+    if(destination.guild_id!==config.guildId||destination.type!==0||alertChannel===id||!destination.permission_overwrites?.some(p=>p.id===config.guildId&&(BigInt(p.deny||0)&1024n)))throw new Error('Invalid staff alert channel');
+    const source=await rest.get(Routes.channel(id));
+    const overwrites=(source.permission_overwrites||[]).filter(p=>p.id!==config.staffRole);
+    overwrites.push({id:config.staffRole,type:0,allow:ALLOW,deny:'0'});
+    await rest.patch(Routes.channel(id),{body:{permission_overwrites:overwrites}});
+    const alert=await rest.post(Routes.channelMessages(alertChannel),{body:{content:`<@&${config.staffRole}> Support requested in <#${id}>.`,nonce:`staff-${id}`,enforce_nonce:true,allowed_mentions:{parse:[],roles:[config.staffRole]}}});
+    t.staffAlertChannel=alertChannel;t.staffAlertMessage=alert.id;
     t.staffNotified=Date.now();
   }
   delete t.panelError;delete t.panelErrorType;delete t.closeConfirmation;await store.save();
@@ -188,15 +206,15 @@ async function openTicket(i, user) {
   store.data.ticketCooldowns = Object.fromEntries(Object.entries(store.data.ticketCooldowns || {}).filter(([,at]) => at > now - config.ticketCooldownSeconds*1000));
   store.data.ticketCooldowns[user.id] = now; await store.save();
   const slug = (user.username || 'user').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0,20);
-  const overwrites = [{id: config.guildId, type: 0, deny: String(VIEW)}, {id: user.id, type: 1, allow: ALLOW}, {id: botId, type: 1, allow: String(BigInt(ALLOW) | MANAGE)}, {id: config.staffRole, type: 0, allow: ALLOW}];
+  const overwrites = [{id: config.guildId, type: 0, deny: String(VIEW)}, {id: user.id, type: 1, allow: ALLOW}, {id: botId, type: 1, allow: String(BigInt(ALLOW) | MANAGE)}, {id: config.staffRole, type: 0, ...(config.aiEnabled&&config.aiKey?{deny:String(VIEW),allow:'0'}:{allow:ALLOW,deny:'0'})}];
   let channel = await rest.post(Routes.guildChannels(config.guildId), {body: {name: `ticket-${slug}`, type: 0, topic: 'Lithium setup in progress', parent_id: config.ticketCategory, permission_overwrites: overwrites}});
   const t = {ticketId:randomBytes(8).toString('hex'),ownerName:discordName(user),owner: user.id, aiMode:config.aiEnabled&&!!config.aiKey,ai: config.aiEnabled && !!config.aiKey, hasOpeningDescription:!!details,consent: true, share: false, aiCalls: 0, generation: 0, created: now, initialText:`Issue: ${PROBLEMS[kind].label}${details?'\n'+redact(details):''}`, headerId: null};
   store.data.tickets[channel.id] = t; await store.save();
   channel = await rest.patch(Routes.channel(channel.id), {body: {topic: topicText(channel.id, t)}}); rememberChannel(channel);
-  const message = await rest.post(Routes.channelMessages(channel.id), {body: {...ticketPanel(t), allowed_mentions: {parse: [],...(!t.aiMode?{roles:[config.staffRole]}:{})}}});
+  const message = await rest.post(Routes.channelMessages(channel.id), {body: {...ticketPanel(t), flags:FLAGS.V2|4096, allowed_mentions: {parse: [],...(!t.aiMode?{roles:[config.staffRole]}:{})}}});
   t.headerId = message.id; await store.save();
   if(t.ai&&t.hasOpeningDescription)answerSoon(channel.id);
-  return notice('Ticket opened', `<#${channel.id}> is visible to you, staff and server administrators.`);
+  return notice('Ticket opened', `<#${channel.id}> is ready. ${t.aiMode?'Staff gain access when requested.':'Staff can help you here.'} Server administrators can also see it.`);
 }
 
 export async function onMessage(m) {
@@ -247,7 +265,7 @@ export async function runAnswer(id) {
     const current = await ticketOf(id);
     if (stopping || !current?.ai || current.closing || !config.aiEnabled || (current.generation || 0) !== generation || (config.revision || 0) !== revision) return;
     if (!answer) {await requestStaff(id,t).catch(e=>{safeLog('[staff-request]',e);t.panelErrorType='ai';t.panelError='AI is unavailable. Please use Request staff.';});await store.save();await refreshTicketPanel(id,t);return;}
-    await rest.post(Routes.channelMessages(id),{body:{content:answer.slice(0,1900),allowed_mentions:{parse:[],users:[t.owner]}}});
+    await rest.post(Routes.channelMessages(id),{body:{content:answer.slice(0,1900),flags:4096,allowed_mentions:{parse:[]}}});
     t.lastReplyAt=Date.now();await store.save();
   } finally { clearInterval(typing); busy.delete(id); }
 }
@@ -287,6 +305,7 @@ async function closeTicket(id,t,actor,actorName) {
     const after = await rest.get(Routes.channelMessages(id),{query:new URLSearchParams({limit:'1'})});
     if (!latest.length || latest[0].id !== after[0]?.id) throw new Error('Ticket changed during archiving; retry');
     await markUploadsClosed(t.ticketId);
+    if(t.staffAlertMessage&&t.staffAlertChannel){try{await rest.delete(Routes.channelMessage(t.staffAlertChannel,t.staffAlertMessage));}catch(e){if(e.status!==404)throw e;}delete t.staffAlertMessage;await store.save();}
     await rest.delete(Routes.channel(id),{reason:'Ticket archived and closed'}); forgetChannel(id); await store.save();
   } catch(e) {
     t.closing=false;

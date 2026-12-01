@@ -51,7 +51,7 @@ export async function privateLogChannel(rest,channel) {
   return log;
 }
 export function transcriptLog(ticketId,ownerName,actorName){
- return {content:`ticket: ${ticketId} · owner: ${clean(ownerName)} · closed by: ${clean(actorName)}`,components:[{type:1,components:[
+ return {flags:4096,content:`ticket: ${ticketId} · owner: ${clean(ownerName)} · closed by: ${clean(actorName)}`,components:[{type:1,components:[
   {type:2,style:1,label:'View transcript',custom_id:transcriptButtonId(ticketId)},
   {type:2,style:2,label:'Download',custom_id:transcriptButtonId(ticketId,'download')},
  ]}],allowed_mentions:{parse:[]}};
@@ -67,4 +67,14 @@ function snapshotMessage(m){
  return {id:String(m.id),timestamp:m.timestamp||null,editedTimestamp:m.edited_timestamp||null,author:{name:nameOf(author),avatar,bot:!!author.bot},content:redact(m.content||''),
   componentText:textsOf(m.components).map(redact),embeds:(m.embeds||[]).map(e=>({title:redact(e.title||''),description:redact(e.description||''),color:e.color,fields:(e.fields||[]).map(f=>({name:redact(f.name),value:redact(f.value),inline:!!f.inline})),image:e.image?.url||null,thumbnail:e.thumbnail?.url||null,footer:redact(e.footer?.text||'')})),
   attachments:(m.attachments||[]).map(a=>({name:String(a.filename||'file'),url:a.url,size:a.size,contentType:a.content_type})),replyTo:m.message_reference?.message_id||null};
+}
+
+export async function deleteTranscriptLogs(rest){
+ await privateLogChannel(rest,'');let count=0;
+ for await(const page of messagePages(rest,config.logChannel))for(const m of page){
+  if(m.author?.id===config.appId&&/^ticket: [a-f0-9]{16}\b/.test(m.content||'')){
+   await rest.delete(Routes.channelMessage(config.logChannel,m.id));count++;
+  }
+ }
+ return count;
 }

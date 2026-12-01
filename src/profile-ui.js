@@ -1,3 +1,4 @@
+import {adminCard} from './admin-layout.js';
 import {randomBytes} from 'node:crypto';
 import {Routes} from '@discordjs/core';
 import {config} from './config.js';
@@ -10,9 +11,9 @@ const reply=(rest,i,content)=>rest.post(Routes.interactionCallback(i.id,i.token)
 export async function profilePanel(rest,notice=''){
  const [user,member]=await Promise.all([rest.get('/users/@me'),rest.get(`/guilds/${config.guildId}/members/${config.appId}`)]);
  const button=(label,action,style=1)=>({type:2,style,label,custom_id:`profile:${action}`});
- return {content:'',embeds:[{title:'Bot / Avatar and banner',description:'Global images belong to the bot account. Server images override them only in this server. Images change only after you upload a file.',color:0x5865f2,
+ return profileCard({content:'',embeds:[{title:'Bot / Avatar and banner',description:'Global images belong to the bot account. Server images override them only in this server. Images change only after you upload a file.',color:0x5865f2,
   fields:[{name:'Global profile',value:`Avatar: ${user.avatar?'set':'default'}\nBanner: ${user.banner?'set':'not set'}`,inline:true},{name:'This server',value:`Avatar override: ${member.avatar?'set':'none; uses global'}\nBanner override: ${member.banner?'set':'none; uses global'}`,inline:true},...(notice?[{name:'Result',value:notice}]:[])],footer:{text:'Lithium · Owner controls'}}],
-  components:[{type:1,components:[button('Global avatar','global-avatar'),button('Global banner','global-banner'),button('Server avatar','server-avatar',3),button('Server banner','server-banner',3)]},{type:1,components:[{type:2,style:2,label:'Back',custom_id:'admin:page:bot'}]}],allowed_mentions:{parse:[]}};
+  components:[{type:1,components:[button('Global avatar','global-avatar'),button('Global banner','global-banner'),button('Server avatar','server-avatar',3),button('Server banner','server-banner',3)]},{type:1,components:[{type:2,style:2,label:'Back',custom_id:'admin:page:bot'}]}],allowed_mentions:{parse:[]}});
 }
 export function imageData(bytes){
  const mime=bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))?'image/png':bytes[0]===255&&bytes[1]===216&&bytes[2]===255?'image/jpeg':/^GIF8[79]a$/.test(bytes.toString('ascii',0,6))?'image/gif':bytes.toString('ascii',0,4)==='RIFF'&&bytes.toString('ascii',8,12)==='WEBP'?'image/webp':null;
@@ -51,3 +52,5 @@ export async function handleProfile(rest,i){
  }
  await reply(rest,i,'Open Bot > Avatar and banner to choose an image.');return true;
 }
+
+function profileCard(body){return adminCard({...body.embeds[0],components:body.components});}

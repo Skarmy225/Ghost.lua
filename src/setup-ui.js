@@ -1,4 +1,5 @@
-﻿import {Routes} from '@discordjs/core';
+import {adminCard} from './admin-layout.js';
+import {Routes} from '@discordjs/core';
 import {config} from './config.js';
 
 export function channelPermissions(roles,member,channel){
@@ -15,9 +16,9 @@ export function channelPermissions(roles,member,channel){
 }
 export async function ticketSetupPanel(rest,notice=''){
  const read=async(route)=>{try{return await rest.get(route);}catch{return null;}};
- const [roles,category,logs,member]=await Promise.all([
+ const [roles,category,logs,member,alerts]=await Promise.all([
   read(Routes.guildRoles(config.guildId)),config.ticketCategory?read(Routes.channel(config.ticketCategory)):null,
-  config.logChannel?read(Routes.channel(config.logChannel)):null,read(Routes.guildMember(config.guildId,config.appId)),
+  config.logChannel?read(Routes.channel(config.logChannel)):null,read(Routes.guildMember(config.guildId,config.appId)),read(Routes.channel(config.staffAlertChannel||config.logChannel)),
  ]);
  const checks=[];
  const role=Array.isArray(roles)?roles.find(r=>r.id===config.staffRole):null;
@@ -31,16 +32,22 @@ export async function ticketSetupPanel(rest,notice=''){
  const logValid=!!privateLog&&!unexpected;
  checks.push({name:'Transcript channel',key:'logChannel',id:config.logChannel,valid:logValid,
   detail:!config.logChannel?'Missing - select the private transcript text channel.':!logs?'Invalid or inaccessible - select a text channel in this server.':logs.guild_id!==config.guildId||logs.type!==0?'Invalid - the transcript destination must be a text channel here.':!privateLog?'Invalid - @everyone must be denied View Channel.':unexpected?'Invalid - an unexpected role or member can read transcripts.':`Ready - <#${logs.id}> (${logs.name||'transcripts'})`});
+ const alertValid=alerts?.guild_id===config.guildId&&alerts?.type===0&&alerts.permission_overwrites?.some(p=>p.id===config.guildId&&(BigInt(p.deny||0)&1024n));
+ checks.push({name:'Staff request channel',key:'staffAlertChannel',id:config.staffAlertChannel||config.logChannel,valid:alertValid,detail:alertValid?`Ready - <#${alerts.id}>. Receives the support-role alert when someone requests staff; removed when the ticket closes.`:'Missing or inaccessible - select the channel for staff requests.'});
  const categoryPerms=catValid?channelPermissions(roles,member,category):null,logPerms=logValid?channelPermissions(roles,member,logs):null;
+ const alertPerms=alertValid?channelPermissions(roles,member,alerts):null;
  const createMask=1024n|16n|268435456n,logMask=1024n|2048n|65536n;
- const botReady=categoryPerms!==null&&logPerms!==null&&(categoryPerms&createMask)===createMask&&(logPerms&logMask)===logMask;
+ const botReady=categoryPerms!==null&&logPerms!==null&&(categoryPerms&createMask)===createMask&&(logPerms&logMask)===logMask&&alertPerms!==null&&(alertPerms&3072n)===3072n;
  const permissionDetail=categoryPerms===null||logPerms===null?'Unverified - finish selecting valid channels, or check bot role access.':botReady?'Ready - bot can create private channels and read/send transcript logs.':'Invalid - bot needs View Channel, Manage Channels and Manage Roles for tickets, plus View/Send/Read History in logs.';
  const ready=checks.every(c=>c.valid)&&botReady;
- const fields=checks.map(c=>({name:`${c.valid?'✅':'⚠️'} ${c.name}`,value:c.detail}));
- fields.push({name:`${botReady?'✅':'⚠️'} Bot permissions`,value:permissionDetail});
- if(notice)fields.push({name:'Last change',value:notice.slice(0,1000)});
- const components=checks.map(c=>({type:1,components:[{type:c.key==='staffRole'?6:8,custom_id:`admin:destination:${c.key}`,placeholder:c.name,min_values:1,max_values:1,
-  ...(c.key==='staffRole'?{}:{channel_types:[c.key==='ticketCategory'?4:0]}),...(c.valid?{default_values:[{id:c.id,type:c.key==='staffRole'?'role':'channel'}]}:{})}]}));
+ const components=[];
+ for(const c of checks){
+  components.push({type:10,content:`**${c.valid?'✅':'⚠️'} ${c.name}**\n${c.detail}`});
+  components.push({type:1,components:[{type:c.key==='staffRole'?6:8,custom_id:`admin:destination:${c.key}`,placeholder:c.name,min_values:1,max_values:1,
+   ...(c.key==='staffRole'?{}:{channel_types:[c.key==='ticketCategory'?4:0]}),...(c.valid?{default_values:[{id:c.id,type:c.key==='staffRole'?'role':'channel'}]}:{})}]});
+ }
+ components.push({type:10,content:`**${botReady?'✅':'⚠️'} Bot permissions**\n${permissionDetail}`});
+ if(notice)components.push({type:10,content:`**Last change**\n${notice.slice(0,1000)}`});
  components.push({type:1,components:[{type:2,style:1,label:'Refresh checks',custom_id:'admin:page:ticketSetup'},{type:2,style:2,label:'Back',custom_id:'admin:page:support'}]});
- return {content:'',embeds:[{title:'Ticket support / Setup',description:ready?'Everything required is configured. Use the selectors below to change a value.':'Review the checks below. Each selector shows the current valid value; missing or invalid values need attention.',color:ready?0x2ecc71:0xf1c40f,fields,footer:{text:'Lithium · Owner controls'}}],components,allowed_mentions:{parse:[]}};
+ return adminCard({title:'Ticket support / Setup',description:ready?'Configured. Each selection is labelled above its control.':'Select the required destinations. Labels and checks stay visible after selection.',color:ready?0x2ecc71:0xf1c40f,components});
 }

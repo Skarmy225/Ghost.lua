@@ -1,3 +1,4 @@
+import {adminCard} from './admin-layout.js';
 import {randomBytes} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {Routes} from '@discordjs/core';
@@ -8,7 +9,9 @@ import {recoverTicket,refreshTicketAiPanels} from './tickets.js';
 import {safeLog} from './security.js';
 import {handleProfile} from './profile-ui.js';
 import {ticketSetupPanel} from './setup-ui.js';
-import {archiveRepo,archiveBranch} from './github-archive.js';
+import {archiveRepo,archiveBranch,deleteAllTranscripts} from './github-archive.js';
+import {deleteTranscriptLogs} from './transcripts.js';
+import {closeAllTranscriptViews} from './transcript-view.js';
 import {rebuildKnowledge,knowledgeStatus} from './knowledge.js';
 export const adminCommand={name:'admin',description:'Open the bot management panel',type:1,default_member_permissions:'0',contexts:[0]};
 const forms=new Map();
@@ -16,6 +19,7 @@ const spec={
   staffRole:['Moderator role','Support team role; applies to new tickets.'],
   ticketCategory:['Ticket category','Where new ticket channels are created.'],
   logChannel:['Transcript channel','Private text channel hidden from @everyone.'],
+  staffAlertChannel:['Staff request channel','Where the support role is notified when a ticket needs a person.'],
   siteUrl:['Website link','Optional HTTPS website origin. Blank removes it.'],
   brandColor:['Panel colour','Six hexadecimal digits, such as 5865F2.'],
   ticketMaxOpen:['Maximum open tickets','1-500 open tickets across the server.'],
@@ -50,7 +54,10 @@ export function adminPanel(page='home',notice=''){
  }else if(page==='support'){
   title='Functions / Ticket support';description='Tickets and their AI assistant belong to the same support function. Setup contains essentials; Settings opens the detailed parameters together.';
   fields=[{name:'Tickets',value:`Moderator role: ${mention(config.staffRole)}\nCategory: ${mention(config.ticketCategory)}\nLogs: ${mention(config.logChannel)}`,inline:true},{name:'AI assistant',value:`Function: ${config.ticketAiEnabled===false?'Off':'On'}\nKey: ${config.activeAiName||'Not configured'}\n${config.aiDailyLimit} calls/day · ${config.aiMaxReplies} replies/ticket`,inline:true}];
-  buttons=[btn(config.ticketAiEnabled===false?'AI: Off':'AI: On',`ticket-ai:${config.ticketAiEnabled===false?'on':'off'}`,config.ticketAiEnabled===false?4:3),go('Ticket setup','ticketSetup',1),btn('Ticket settings','group:ticketSettings',3),go('AI setup','keys',1),btn('AI settings','group:aiSettings',3),go('Knowledge / integrations','knowledge'),go('Back','functions')];
+  buttons=[btn(config.ticketAiEnabled===false?'AI: Off':'AI: On',`ticket-ai:${config.ticketAiEnabled===false?'on':'off'}`,config.ticketAiEnabled===false?4:3),go('Ticket setup','ticketSetup',1),btn('Ticket settings','group:ticketSettings',3),go('AI setup','keys',1),btn('AI settings','group:aiSettings',3),go('Knowledge / integrations','knowledge'),go('Transcripts','transcripts'),go('Back','functions')];
+ }else if(page==='transcripts'){
+  title='Ticket support / Transcripts';description='Delete all saved ticket archives, their transcript log messages and temporary replay channels. Open tickets are kept. Git history can still retain previous commits; this is not a purge of GitHub history.';
+  buttons=[btn('Delete every transcript','transcripts-delete',4),go('Back','support')];
  }else if(page==='knowledge'){
   const state=knowledgeStatus();title='Ticket support / Knowledge and integrations';description='Approved website pages, public Discord FAQ pins and team notes. Reload updates the search index without posting in server channels.';
   fields=[{name:'Knowledge',value:`Passages: ${state.passages}\nPublic channels: ${state.channels}\nLast refresh: ${state.lastRefresh||'Not loaded'}\nUnavailable sources: ${state.failures.length}`},{name:'Account and file storage',value:config.supabaseServiceKey?'Credential present — backend/migration still requires validation.':'Not connected. Configure the backend credential privately in Northflank; never enter it in Discord.'},{name:'Sources and downloads',value:'Edit knowledge.config.json and downloads.json in the source repository. Empty lists grant no access. Team instructions are in AI settings.'}];
@@ -68,7 +75,7 @@ export function adminPanel(page='home',notice=''){
   buttons=[btn('Recent changes','audit'),btn('Download backup','backup',1),btn('Recover this ticket','recover',4),go('Back','bot')];
  }
  if(notice)fields.push({name:'Result',value:notice.slice(0,1000)});
- return {content:'',embeds:[{title,description,color:colour,fields,footer:{text:'Lithium · Owner controls'}}],components:rows(buttons),allowed_mentions:{parse:[]}};
+ return adminCard({title,description,color:colour,fields,components:rows(buttons)});
 }
 const reply=(rest,i,content)=>rest.post(Routes.interactionCallback(i.id,i.token),{body:{type:4,data:{content,flags:64,allowed_mentions:{parse:[]}}}});
 const field=(data,name)=>data.components?.flatMap(c=>[c.component,...(c.components||[])]).find(c=>c?.custom_id===name)?.value??'';
@@ -98,7 +105,7 @@ async function validateDestination(rest,name,value){
  }else{
   const channel=await rest.get(Routes.channel(value));
   if(channel.guild_id!==config.guildId||channel.type!==(name==='ticketCategory'?4:0))throw new Error('Wrong channel type.');
-  if(name==='logChannel'&&!channel.permission_overwrites?.some(p=>p.id===config.guildId&&(BigInt(p.deny)&1024n)))throw new Error('Transcript channel must be private.');
+  if(['logChannel','staffAlertChannel'].includes(name)&&!channel.permission_overwrites?.some(p=>p.id===config.guildId&&(BigInt(p.deny)&1024n)))throw new Error('Transcript channel must be private.');
  }
 }
 const groupPage=group=>group.startsWith('bot')?'bot':'support';
@@ -133,17 +140,17 @@ export async function handleAdmin(rest,i){
   }catch(e){safeLog('[ticket-ai-toggle]',e);notice='Not changed. To enable AI, add and select a DeepSeek key first.';}
   await complete(rest,i,{channel:i.channel?.id??i.channel_id,message:i.message?.id},'support',notice);return true;
  }
+ if(action==='transcripts-delete'&&i.type===3){await modal(rest,i,{action:'transcripts-delete'},'Delete every transcript',[input('confirm','Type DELETE ALL to confirm','','',true,'Removes all ticket archives and replay/log messages. Git history is retained.')]);return true;}
  if(action==='knowledge-reload'&&i.type===3){await rest.post(Routes.interactionCallback(i.id,i.token),{body:{type:6}});let notice;try{const result=await rebuildKnowledge(rest);notice=`Loaded ${result.passages} passages. ${result.failures.length} sources unavailable or excluded.`;}catch{notice='Reload failed. Check source configuration.';}await complete(rest,i,{channel:i.channel?.id??i.channel_id,message:i.message?.id},'knowledge',notice);return true;}
  if(action==='page'&&i.type===3){await show(rest,i,name);return true;}
  if(action==='group'&&i.type===3&&groups[name]){
   await modal(rest,i,{action:'group',group:name},name==='aiSettings'?'AI settings':name==='ticketSettings'?'Ticket settings':name==='botSetup'?'Bot setup':'Bot settings',groups[name].map(n=>input(n,spec[n][0],valueFor(n),false,!['siteUrl','supportNotes'].includes(n),spec[n][1])));return true;
  }
- if(action==='pick'&&i.type===3&&['staffRole','ticketCategory','logChannel'].includes(name)){
-  const data=adminPanel('ticketSetup');data.embeds[0].description=spec[name][1];
-  data.components.unshift({type:1,components:[{type:name==='staffRole'?6:8,custom_id:`admin:destination:${name}`,placeholder:spec[name][0],min_values:1,max_values:1,...(name==='staffRole'?{}:{channel_types:[name==='ticketCategory'?4:0]})}]});
+ if(action==='pick'&&i.type===3&&['staffRole','ticketCategory','logChannel','staffAlertChannel'].includes(name)){
+  const data=await ticketSetupPanel(rest);
   await rest.post(Routes.interactionCallback(i.id,i.token),{body:{type:7,data}});return true;
  }
- if(action==='destination'&&i.type===3&&['staffRole','ticketCategory','logChannel'].includes(name)){
+ if(action==='destination'&&i.type===3&&['staffRole','ticketCategory','logChannel','staffAlertChannel'].includes(name)){
   await rest.post(Routes.interactionCallback(i.id,i.token),{body:{type:6}});let notice;
   try{const value=i.data.values?.[0]??'';await validateDestination(rest,name,value);await updateSetting(i.member.user.id,name,value);notice=`${spec[name][0]} saved.`;}catch(e){safeLog('[admin-destination]',e);notice='Not saved. Check the selection and channel privacy.';}
   await complete(rest,i,{channel:i.channel?.id??i.channel_id,message:i.message?.id},'ticketSetup',notice);return true;
@@ -151,7 +158,7 @@ export async function handleAdmin(rest,i){
  if(action==='keys'&&i.type===3){
   if(name==='view'){
    const data=adminPanel('keys'),profiles=listProfiles();
-   if(profiles.length)data.components.unshift({type:1,components:[{type:3,custom_id:'admin:activate',placeholder:'Select the active key',options:profiles.map(p=>({label:p.name,value:p.id,default:p.active}))}]});
+   if(profiles.length)data.components[0].components.unshift({type:1,components:[{type:3,custom_id:'admin:activate',placeholder:'Select the active key',options:profiles.map(p=>({label:p.name,value:p.id,default:p.active}))}]});
    await rest.post(Routes.interactionCallback(i.id,i.token),{body:{type:7,data}});
   }else if(name==='add')await modal(rest,i,{action:'key-add'},'Add DeepSeek key',[input('name','Key name'),input('key','DeepSeek API key','',true)]);
   else if(['edit','delete'].includes(name))await modal(rest,i,{action:`key-${name}-lookup`},name==='edit'?'Find key to edit':'Find key to delete',[input('name','Saved key name')]);
@@ -170,16 +177,22 @@ export async function handleAdmin(rest,i){
   const s=forms.get(name);
   if(!s||s.actor!==i.member.user.id||s.guild!==i.guild_id||s.channel!==(i.channel?.id??i.channel_id)||s.expires<Date.now()){await reply(rest,i,'This form expired. Open a new one.');return true;}
   forms.delete(name);await rest.post(Routes.interactionCallback(i.id,i.token),{body:{type:i.message?6:5,...(i.message?{}:{data:{flags:64}})}});
-  let page=s.action==='group'?groupPage(s.group):'keys',notice;
+  let page=s.action==='transcripts-delete'?'transcripts':s.action==='group'?groupPage(s.group):'keys',notice;
   try{
-   if(s.action==='group'){
+   if(s.action==='transcripts-delete'){
+    if(field(i.data,'confirm')!=='DELETE ALL')throw new Error('Confirmation did not match');
+    await closeAllTranscriptViews(rest);
+    const count=await deleteAllTranscripts();
+    const logs=await deleteTranscriptLogs(rest);
+    notice=`Deleted ${count} archive files and ${logs} transcript log messages. Git history is retained.`;
+   }else if(s.action==='group'){
     const values=groups[s.group].map(n=>[n,parse(n,String(field(i.data,n)).trim())]);for(const [n,v]of values){try{validateSetting(n,v);}catch{const e=new Error('Invalid setting');e.safeMessage=`${spec[n][0]}: ${spec[n][1]}`;throw e;}}
     // Validate the entire form before applying any field.
     for(const [n,v]of values)await updateSetting(i.member.user.id,n,v);notice='Settings saved.';
    }else if(s.action.endsWith('-lookup')){
     const p=profileByName(field(i.data,'name'));if(!p)throw new Error('No key with that name.');
     const id=session(i,{id:p.id,version:store.data.aiProfiles[p.id].version||0});const data=adminPanel('keys',s.action.includes('delete')?`Delete ${p.name}? Deleting the active key stops AI until another is selected.`:`Edit ${p.name}`);
-    data.components.unshift({type:1,components:[btn(s.action.includes('delete')?'Confirm delete':'Open editor',`${s.action.includes('delete')?'delete-confirm':'edit-open'}:${id}`,s.action.includes('delete')?4:1)]});
+    data.components[0].components.unshift({type:1,components:[btn(s.action.includes('delete')?'Confirm delete':'Open editor',`${s.action.includes('delete')?'delete-confirm':'edit-open'}:${id}`,s.action.includes('delete')?4:1)]});
     if(s.message)await rest.patch(Routes.channelMessage(s.channel,s.message),{body:data});else await rest.patch(Routes.webhookMessage(config.appId,i.token),{body:data});return true;
    }else{
     await changeProfile(i.member.user.id,s.action==='key-add'?'add':'edit',{id:s.id,version:s.version,name:field(i.data,'name'),key:field(i.data,'key')});notice='Key saved. Secret values stay hidden.';

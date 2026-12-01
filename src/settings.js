@@ -15,6 +15,7 @@ const rules = {
   staffRole: v => { if (!snowflake(v)) throw new Error('Invalid role ID'); return v; },
   ticketCategory: v => { if (!snowflake(v)) throw new Error('Invalid category ID'); return v; },
   logChannel: v => { if (!snowflake(v)) throw new Error('Invalid log channel ID'); return v; },
+  staffAlertChannel: v => { if (!snowflake(v)) throw new Error('Invalid staff alert channel ID'); return v; },
   aiProvider: v => { if (!API_BASES[v]) throw new Error('Unsupported provider'); return v; },
   aiModel: v => { if (!/^[a-zA-Z0-9_./:-]{1,150}$/.test(v)) throw new Error('Invalid model name'); return v; },
   aiKey: v => { if (v.length > 500 || /\s/.test(v)) throw new Error('Invalid key'); return v; },

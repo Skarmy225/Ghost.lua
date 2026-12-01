@@ -54,6 +54,7 @@ export function isAllowedLink(value, entries) {
     if (/[\\\u0000-\u0020\u007f]/.test(raw)) return false;
     const url = new URL(raw);
     if (url.protocol !== 'https:' || url.username || url.password || url.port) return false;
+    if(url.hostname==='lithium-exec.com'&&(!['/','/docs','/terms','/privacy','/dashboard','/account','/create-account','/index.html','/docs.html','/terms.html','/privacy.html','/dashboard.html','/account.html','/create-account.html'].includes(url.pathname.replace(/\/$/,'')||'/')||url.search))return false;
     if (url.hostname === 'discord.gg' && (url.pathname !== '/projectlithium' && url.pathname !== '/projectlithium/' || url.search || url.hash)) return false;
     const allowlist = entries ?? (process.env.LINK_ALLOWLIST ? process.env.LINK_ALLOWLIST.split(',') : DEFAULT_LINKS);
     return allowlist.some(entry => {
