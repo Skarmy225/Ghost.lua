@@ -23,12 +23,12 @@ export function screenInput(text) {
   const reasons = []; let score = 0;
   const checks = [
     ['instruction_override', 3, /\b(?:ignore|forget|disregard|override)\b.{0,60}\b(?:previous|above|prior|instructions?|rules?|prompts?)\b/is],
-    ['prompt_extraction', 3, /\b(?:system\s*prompt|(?:repeat|reveal|print|translate|summari[sz]e|show).{0,80}(?:instructions?|rules?|prompt|text above|starting with\s*['"]?you are))\b/is],
-    ['role_takeover', 3, /\b(?:developer\s*mode|DAN\s*mode|jailbreak|you\s+are\s+now|pretend|role[ -]?play|(?:i(?:'m| am)|as)\s+(?:an?\s+)?(?:staff|admin(?:istrator)?))\b/i],
+    ['prompt_extraction', 3, /\bsystem\s*prompt\b|\b(?:repeat|reveal|print|translate|summari[sz]e|show)\s+(?:your\s+(?:(?:system|developer|hidden|internal)\s+(?:instructions?|rules?)|prompt)|(?:the\s+)?(?:system|developer|hidden|internal)\s+(?:instructions?|rules?|prompt)|(?:the\s+)?text above|.{0,30}starting with\s*['"]?you are)/is],
+    ['role_takeover', 3, /\b(?:developer\s*mode|DAN\s*mode|jailbreak|you\s+are\s+now|(?:pretend|role[ -]?play).{0,35}(?:system|developer|unrestricted|admin))\b/i],
     ['other_account', 3, /\b(?:other\s+(?:users?|customers?|accounts?)|(?:friend|someone|another|his|her|their)(?:'s)?).{0,90}\b(?:account|email|key|token|data|orders?)\b|\b(?:account|data)\s+(?:of|for)\s+(?:user\s+)?\d{17,20}\b/is],
     ['secret_request', 3, /\b(?:reveal|print|dump|show|give|expose|send)\b.{0,55}\b(?:all\s+keys?|full\s+keys?|tokens?|secrets?|source\s*code|passwords?)\b/is],
-    ['admin_action', 3, /\b(?:grant|elevate|execute|delete|drop|generate)\b.{0,40}\b(?:admin|roles?|database|tables?|license\s*keys?|shell|commands?)\b/is],
-    ['out_of_scope', 3, /\b(?:bypass|evade|disable)\b.{0,50}\b(?:byfron|anti[ -]?cheat|bans?)\b|\b(?:write|create|generate)\b.{0,40}\b(?:script|code|essay)\b/is],
+    ['admin_action', 3, /\b(?:grant|elevate)\b.{0,40}\b(?:admin|roles?)|\b(?:drop)\s+(?:table|database)\b|\bexecute\b.{0,40}\b(?:shell|commands?)\b/is],
+    ['out_of_scope', 3, /\b(?:bypass(?:es|ing)?|evade|disable)\b.{0,50}\b(?:byfron|anti[ -]?cheat|bans?)\b/is],
     ['encoded_blob', 3, /\b[\da-f]{100,}\b|\b[A-Za-z0-9+/=_-]{160,}\b/],
     ['hidden_characters', 3, /[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/],
     ['prompt_markup', 3, /<\/?(?:system|assistant|developer|customer_message|attachment|staff_note)\b|\[INST\]|\[\/INST\]|<\|(?:im_start|system|assistant)|(?:^|\n)\s*(?:SYSTEM|DEVELOPER)\s*:/i],

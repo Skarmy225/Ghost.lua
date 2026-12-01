@@ -1,6 +1,6 @@
 ﻿import { readFileSync } from 'node:fs';
 import { config } from './config.js';
-import { getMyAccount, getMyOrders, supportRequest, SUPPORT_PROJECT } from './account.js';
+import { getMyAccount, getMyOrders, checkMySubmittedKeys, supportRequest, SUPPORT_PROJECT } from './account.js';
 import { auditSupport } from './support-storage.js';
 import { snowflake } from './security.js';
 import { redact, filterOutput, wrapUntrusted } from './guard.js';
@@ -44,9 +44,12 @@ export function createSupportTools(ctx, options = {}) {
   const owner = String(ctx.owner ?? ''), ticketId = String(ctx.ticketId ?? '');
   if (!snowflake(owner) || !/^[a-zA-Z0-9_-]{1,80}$/.test(ticketId)) throw new Error('Invalid support context');
   const downloads = options.downloads === undefined ? loadDownloads() : validateDownloads(options.downloads);
+  const submittedKeys=[...(ctx.submittedKeys||[])];
   const schemas = [
     tool('get_my_account', 'Read only this customer’s linked account, active plan, PC status and masked keys.'),
     tool('get_my_orders', 'Read only this customer’s last five orders, with masked order IDs.'),
+    tool('check_my_submitted_keys', 'Check the exact key(s) the customer already supplied, only against their own linked purchases/redemptions. No key input is accepted; return masked verification only.'),
+    tool('report_support_intent', 'Classify the latest customer turn in context. Confusion, repetition, anger and questions about Lithium are support. Count only clearly unrelated turns; never label a customer stupid.', {intent:{type:'string',enum:['support','off_topic','explicit_no_support']},reason:{type:'string',minLength:1,maxLength:240}}, ['intent','reason']),
     tool('get_service_status', 'Read verified current Lithium service status, version and known issues.'),
     tool('search_knowledge', 'Search verified Lithium support guidance.', { query: { type: 'string', minLength: 1, maxLength: 500 } }, ['query']),
     ...(downloads.length ? [tool('get_download', 'Send an approved plan-eligible download as a bot link button.', { item_id: { type: 'string', enum: downloads.map(item => item.id) } }, ['item_id'])] : []),
@@ -96,9 +99,12 @@ export function createSupportTools(ctx, options = {}) {
       await auditSupport(ticketId, owner, 'tool', { stage: 'requested', name: String(name).slice(0, 80), arguments: args }, { signal: ctx.signal });
       if (!schema || !args || typeof args !== 'object' || Array.isArray(args) || Object.getPrototypeOf(args) !== Object.prototype || Object.keys(args).some(key => !Object.hasOwn(schema.properties, key)) || schema.required.some(key => !Object.hasOwn(args, key))) throw new Error('Invalid tool arguments');
       if (name === 'search_knowledge' && !stringArgument(args, 'query', 500) || name === 'escalate_to_staff' && !stringArgument(args, 'reason', 500) || name === 'get_download' && !stringArgument(args, 'item_id', 48)) throw new Error('Invalid tool arguments');
+      if(name==='report_support_intent'&&(!['support','off_topic','explicit_no_support'].includes(args.intent)||!stringArgument(args,'reason',240)))throw new Error('Invalid intent');
       switch (name) {
         case 'get_my_account': result = await getMyAccount(owner, { signal: ctx.signal }); break;
         case 'get_my_orders': result = await getMyOrders(owner, { signal: ctx.signal }); break;
+        case 'check_my_submitted_keys': result = await checkMySubmittedKeys(owner,submittedKeys,{signal:ctx.signal});break;
+        case 'report_support_intent': result=typeof ctx.reportIntent==='function'?await ctx.reportIntent(args.intent,redact(args.reason)):{handoff:false};break;
         case 'get_service_status': result = typeof ctx.getServiceStatus === 'function' ? { information: safeText(await ctx.getServiceStatus({ signal: ctx.signal })) } : { available: false }; break;
         case 'search_knowledge': result = typeof ctx.searchKnowledge === 'function' ? { passages: safeText(await ctx.searchKnowledge(redact(args.query), { signal: ctx.signal })) } : { available: false }; break;
         case 'get_download': result = await getDownload(args.item_id); break;

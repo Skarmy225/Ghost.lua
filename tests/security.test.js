@@ -73,6 +73,23 @@ test('staff request uses the selected alert channel, opens role access and delet
   assert.ok(deleted.indexOf(`/channels/${alerts}/messages/selected-alert`)<deleted.indexOf(`/channels/${channel}`));assert.ok(deleted.includes(`/channels/${channel}`));
  }finally{delete config.staffAlertChannel;delete store.data.tickets[channel];}
 });
+
+test('automatic off-topic handoff is silent to the customer, alerts staff once and invalidates Request staff',async()=>{
+ Object.assign(config,{aiEnabled:true,ticketAiEnabled:true,aiKey:'test-key',staffRole:staff,logChannel:logs,aiDailyLimit:100,aiUserDailyLimit:30});
+ const t={ticketId:'cc1234567890abcd',owner:customer,ownerName:'Customer',headerId:'header',ai:true,aiMode:true,consent:true,aiCalls:0,offTopicTurns:2,intentTurn:'earlier'};store.data.tickets[channel]=t;store.data.usage={};
+ const topic=`lithium-ticket:${customer}:${signTicket(store.key,config.guildId,channel,customer)}`;const posts=[],panels=[];
+ const fake={get:async route=>route===`/channels/${channel}`?{guild_id:config.guildId,topic,permission_overwrites:[]}:route===`/channels/${logs}`?{guild_id:config.guildId,type:0,permission_overwrites:[{id:config.guildId,deny:'1024',allow:'0'}]}:[{id:'current-turn',author:{id:customer},content:'Tell me another unrelated joke'}],post:async(route,o)=>{posts.push({route,...o});return {id:'alert'};},patch:async(route,o)=>{if(route.endsWith('/messages/header'))panels.push(o.body);}};
+ tickets.initTickets(fake);tickets.setBotUser(config.appId);const original=globalThis.fetch;
+ globalThis.fetch=async()=>new Response(JSON.stringify({choices:[{message:{tool_calls:[{id:'intent',type:'function',function:{name:'report_support_intent',arguments:JSON.stringify({intent:'off_topic',reason:'Three consecutive unrelated requests'})}}]}}]}));
+ try{
+  await tickets.runAnswer(channel);assert.equal(t.ai,false);assert.equal(t.silentHandoff,true);assert.ok(t.staffNotified);
+  assert.equal(posts.filter(p=>p.route===`/channels/${channel}/messages`).length,0);assert.equal(posts.filter(p=>p.route===`/channels/${logs}/messages`).length,1);
+  const {textsOf}=await import('../src/ui.js');assert.ok(!textsOf(panels.at(-1).components).join(' ').includes('Staff has been notified'));
+  assert.equal(panels.at(-1).components[0].components.find(c=>c.type===1).components[0].disabled,true);
+  await tickets.onInteraction({type:3,id:'i',token:'fake',guild_id:config.guildId,channel_id:channel,message:{id:'header'},member:{user:{id:customer}},data:{custom_id:'support:human'}});
+  assert.equal(posts.filter(p=>p.route===`/channels/${logs}/messages`).length,1);assert.equal(t.silentHandoff,true);
+ }finally{globalThis.fetch=original;delete store.data.tickets[channel];}
+});
 test('encrypted state survives restart; neither key nor ticket text appears on disk',async()=>{
   const path=join(dir,'roundtrip'),key=randomBytes(32).toString('base64');
   const a=new EncryptedStore(path,key,'scope');await a.init();a.data.settings.aiKey='private-value';a.data.tickets.test={initialText:'private customer text'};await a.save();await a.close();

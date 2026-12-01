@@ -49,6 +49,28 @@ export function maskKey(value) {
   const tail = String(value ?? '').replace(/[^a-z0-9]/ig, '').slice(-4);
   return tail.length === 4 ? `LITH-••••-${tail}` : null;
 }
+export function submittedLicenseKeys(text){
+ return [...new Set((String(text||'').match(/\bLITH(?:-[A-Z0-9]{4,}){2,4}\b/gi)||[]).filter(k=>k.length<=160).map(k=>k.toUpperCase()))].slice(0,3);
+}
+/** No global existence oracle: both queries are scoped to the verified owner. */
+export async function checkMySubmittedKeys(discordId,keys,{signal}={}){
+ if(!supportBackendEnabled())return {available:false};
+ const candidates=submittedLicenseKeys((keys||[]).join(' '));
+ if(!candidates.length)return {available:true,submitted:false};
+ const userId=await resolveOwner(discordId,{signal});
+ if(!userId)return {available:true,linked:false,verified:false,message:'Sign in with Discord on the Lithium website to link your account before checking your key.'};
+ const checks=[];
+ for(const key of candidates){
+  const filter=`key=eq.${encodeURIComponent(key)}`;
+  const [bought,redeemed]=await Promise.all([
+   supportRequest(`license_keys?buyer_user=eq.${userId}&${filter}&select=plan,redeemed_at&limit=1`,{signal}),
+   supportRequest(`redemptions?user_id=eq.${userId}&${filter}&select=user_id&limit=1`,{signal}),
+  ]);
+  if(!Array.isArray(bought)||bought.length>1||!Array.isArray(redeemed)||redeemed.length>1||redeemed.some(r=>r.user_id!==userId))throw new Error('Invalid key check');
+  checks.push({key:maskKey(key),verified:bought.length>0||redeemed.length>0,plan:planValue(bought[0]?.plan),redeemed:redeemed.length>0||!!bought[0]?.redeemed_at});
+ }
+ return {available:true,linked:true,checks,message:'A match confirms this exact submitted key is genuine and associated with this customer. No match means not verified for this account, not globally nonexistent. Genuine does not prove active or unused.'};
+}
 export function maskEmail(value) {
   const match = /^([^\s@])[^\s@]*@([a-z0-9.-]+\.[a-z]{2,})$/i.exec(String(value ?? ''));
   return match ? `${match[1]}•••@${match[2]}` : null;

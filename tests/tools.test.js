@@ -41,7 +41,7 @@ test('tool schemas contain no identity inputs, reject extra identity fields befo
   const tools = createSupportTools({ owner, ticketId });
   for (const schema of tools.schemas) {
     assert.equal(schema.function.parameters.additionalProperties, false);
-    assert.ok(Object.keys(schema.function.parameters.properties).every(key => ['query', 'item_id', 'reason'].includes(key)));
+    assert.ok(Object.keys(schema.function.parameters.properties).every(key => ['query', 'item_id', 'reason','intent'].includes(key)));
   }
   const result = await tools.execute('get_my_account', { discord_id: other });
   assert.equal(result.available, false);
@@ -75,6 +75,22 @@ test('account masks keys/email, only queries HWID existence and orders never sel
   const orderQuery = requests.filter(request => request.url.includes('license_keys?')).at(-1).url;
   assert.match(orderQuery, /select=order_id,plan,created_at,redeemed_at/); assert.ok(!orderQuery.includes('buyer_email'));
   assert.ok(!requests.some(request => /select=[^&]*hwid_hash/.test(request.url)));
+});
+
+test('submitted-key checks are exact and owner scoped, expose only masks, and do not infer global validity',async()=>{
+ const {checkMySubmittedKeys}=await import('../src/account.js');
+ installMock((url,init)=>{
+  if(url.includes('/rpc/find_user'))return [{user_id:userId,discord_id:owner}];
+  if(url.includes('/license_keys?')){assert.ok(url.includes(`buyer_user=eq.${userId}`));assert.ok(url.includes(`key=eq.${rawKey}`));return [{plan:'pro',redeemed_at:null}];}
+  if(url.includes('/redemptions?')){assert.ok(url.includes(`user_id=eq.${userId}`));return [];}
+  return [];
+ });
+ const tools=createSupportTools({owner,ticketId,submittedKeys:[rawKey]});const checked=await tools.execute('check_my_submitted_keys',{});
+ assert.equal(checked.checks[0].verified,true);assert.equal(checked.checks[0].key,'LITH-••••-DDDD');assert.equal(checked.checks[0].redeemed,false);assert.ok(!JSON.stringify(checked).includes(rawKey));
+ assert.equal((await tools.execute('check_my_submitted_keys',{key:rawKey})).available,false);
+ installMock(url=>url.includes('/rpc/find_user')?[{user_id:userId,discord_id:owner}]:[]);
+ const missing=await checkMySubmittedKeys(owner,[rawKey]);assert.equal(missing.checks[0].verified,false);assert.match(missing.message,/not globally nonexistent/);
+ installMock(()=>[]);assert.equal((await checkMySubmittedKeys(owner,[rawKey])).linked,false);assert.ok(!requests.some(r=>r.url.includes('/license_keys?')&&r.url.includes('buyer_user=eq.null')));
 });
 
 test('unconfigured data/storage services report unavailable without network; legacy summary signature preserved', async () => {

@@ -1,3 +1,4 @@
+import {recordSupportIntent} from './support-intent.js';
 import { randomBytes } from 'node:crypto';
 import { Routes } from '@discordjs/core';
 import { config } from './config.js';
@@ -97,7 +98,7 @@ export async function refreshTicketAiPanels(){
   }
   if(changed)await store.save();return {updated,failed};
 }
-async function requestStaff(id,t){
+async function requestStaff(id,t,{silent=false,reason='Customer requested support'}={}){
   await setAi(id,t,false);
   if(!t.staffNotified){
     if(!config.staffRole)throw new Error('Staff role missing');
@@ -108,9 +109,9 @@ async function requestStaff(id,t){
     const overwrites=(source.permission_overwrites||[]).filter(p=>p.id!==config.staffRole);
     overwrites.push({id:config.staffRole,type:0,allow:ALLOW,deny:'0'});
     await rest.patch(Routes.channel(id),{body:{permission_overwrites:overwrites}});
-    const alert=await rest.post(Routes.channelMessages(alertChannel),{body:{content:`<@&${config.staffRole}> Support requested in <#${id}>.`,nonce:`staff-${id}`,enforce_nonce:true,allowed_mentions:{parse:[],roles:[config.staffRole]}}});
+    const alert=await rest.post(Routes.channelMessages(alertChannel),{body:{content:`<@&${config.staffRole}> Support requested in <#${id}>.${reason?'\nReason: '+redact(reason).slice(0,350):''}`,nonce:`staff-${id}`,enforce_nonce:true,allowed_mentions:{parse:[],roles:[config.staffRole]}}});
     t.staffAlertChannel=alertChannel;t.staffAlertMessage=alert.id;
-    t.staffNotified=Date.now();
+    t.staffNotified=Date.now();t.silentHandoff=silent;
   }
   delete t.panelError;delete t.panelErrorType;delete t.closeConfirmation;await store.save();
 }
@@ -164,7 +165,7 @@ export async function onInteraction(i) {
     try{
       if(await ticketOf(id)!==t)return;
       if(action==='support:human'){
-        if(!ticketUsesAi(t))return;
+        if(!ticketUsesAi(t)||t.staffNotified)return;
         try{await requestStaff(id,t);}catch(e){safeLog('[staff-request]',e);t.panelErrorType='ai';t.panelError='Could not notify staff. Please try Request staff again.';await store.save();}
         return await refreshTicketPanel(id,t);
       }
@@ -245,13 +246,14 @@ export async function runAnswer(id) {
     if(t.lastReplyAt&&Date.now()-t.lastReplyAt<4000)return answerSoon(id,4000-(Date.now()-t.lastReplyAt));
     if (!t.ai || t.closing || stopping || !config.aiEnabled || (t.generation || 0) !== generation || (config.revision || 0) !== revision) return;
     if (!await reserveAiCall(t)) {
-      await requestStaff(id,t).catch(e=>{safeLog('[staff-request]',e);t.panelErrorType='ai';t.panelError='AI limit reached. Please use Request staff.';});await store.save();await refreshTicketPanel(id,t);return;
+      await requestStaff(id,t,{silent:true,reason:'AI reply limit reached'}).catch(e=>safeLog('[staff-request]',e));await store.save();await refreshTicketPanel(id,t);return;
     }
     t.openingAnswered=true;await store.save();
     const isCurrent=()=>!stopping&&store.data.tickets[id]===t&&t.ai&&!t.closing&&config.aiEnabled&&(t.generation||0)===generation&&(config.revision||0)===revision;
-    const handoff=async()=>{if(!isCurrent())return;await requestStaff(id,t);await refreshTicketPanel(id,t);};
+    const handoff=async(reason='Support needs staff review')=>{if(!isCurrent())return;await requestStaff(id,t,{silent:true,reason});await refreshTicketPanel(id,t);};
     const answer = await askAI(convo, {owner:t.owner,ticketId:t.ticketId,displayName:t.ownerName,isCurrent,
-      onGuard:async()=>{await handoff();t.panelErrorType='ai';t.panelError='I can help with your own Lithium support issue. Staff can review this request safely.';await store.save();await refreshTicketPanel(id,t);},
+      onGuard:async reasons=>{await handoff('Automated safety check needs review: '+reasons.join(', '));},
+      reportIntent:async(intent,reason)=>{if(!isCurrent())throw new Error('Ticket changed');const result=recordSupportIntent(t,convo.at(-1)?.messageId||`opening:${t.ticketId}`,intent);await store.save();if(result.handoff)await handoff(reason);return result;},
       escalate:handoff,
       sendDownload:async d=>{if(!isCurrent())throw new Error('Ticket changed');await rest.post(Routes.channelMessages(id),{body:{flags:FLAGS.V2,components:[card([{type:10,content:`${d.name}${d.sha256?'\nSHA-256: `'+d.sha256+'`':''}\nLink valid for 15 minutes (external public downloads do not expire).`},{type:1,components:[{type:2,style:5,label:'Download',url:d.url}]}])],allowed_mentions:{parse:[]}}});},
       confirmHwidReset:async()=>{
@@ -264,7 +266,7 @@ export async function runAnswer(id) {
     });
     const current = await ticketOf(id);
     if (stopping || !current?.ai || current.closing || !config.aiEnabled || (current.generation || 0) !== generation || (config.revision || 0) !== revision) return;
-    if (!answer) {await requestStaff(id,t).catch(e=>{safeLog('[staff-request]',e);t.panelErrorType='ai';t.panelError='AI is unavailable. Please use Request staff.';});await store.save();await refreshTicketPanel(id,t);return;}
+    if (!answer) {await requestStaff(id,t,{silent:true,reason:'AI response unavailable; continue support here'}).catch(e=>safeLog('[staff-request]',e));await store.save();await refreshTicketPanel(id,t);return;}
     await rest.post(Routes.channelMessages(id),{body:{content:answer.slice(0,1900),flags:4096,allowed_mentions:{parse:[]}}});
     t.lastReplyAt=Date.now();await store.save();
   } finally { clearInterval(typing); busy.delete(id); }
@@ -280,7 +282,7 @@ async function conversation(id, t) {
       if((m.attachments?.length||0)>4||/Attachment refused|could not be read/.test(desc.text))t.attachmentNotice='Some attachments could not be accepted. Use PNG, JPEG, WebP, GIF, TXT or LOG files up to 8 MB, at most four per message. Staff can review unsupported files.';
       attachmentBudget -= Math.min(attachmentBudget, m.attachments?.length || 0);
       const content = redact((m.content || '') + desc.text).slice(0,Math.min(budget,6000)); budget -= content.length;
-      recent.push({role:'user',screenText:(m.content||'')+'\n'+(desc.screenText||''), content:desc.images.length ? [{type:'text',text:content || 'Customer screenshot'},...desc.images] : content || '[attachment]'});
+      recent.push({role:'user',messageId:m.id,screenText:(m.content||'')+'\n'+(desc.screenText||''), content:desc.images.length ? [{type:'text',text:content || 'Customer screenshot'},...desc.images] : content || '[attachment]'});
     } else if (m.author?.id === botId) {
       const first = textsOf(m.components)[0];
       if(m.content){const content=redact(m.content).slice(0,Math.min(budget,1900));budget-=content.length;recent.push({role:'assistant',content});}
