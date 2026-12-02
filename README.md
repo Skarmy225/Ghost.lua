@@ -140,4 +140,3 @@ Feeds are bounded, cached for at most 60 seconds, and refreshed on demand. Only 
 `/admin` -> Functions -> Verification provides a selectable verified member role and independent security switches. `/panel type:Tickets` posts support; `/panel type:Verification` posts account verification. Verification starts disabled and cannot be enabled before the selected safe role and website backend pass readiness. Existing verified roles are preserved.
 
 The bot-side queue consumer is implemented; the existing website and Supabase verification backend must be implemented/configured using [VERIFICATION-WEBSITE-HANDOFF.md](VERIFICATION-WEBSITE-HANDOFF.md). No extra public bot port or paid resource is required by this bot-side change. Enabled checks fail closed. No claim of Double Counter-equivalent detection or automatic bans is made.
-
