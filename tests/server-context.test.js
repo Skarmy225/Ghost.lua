@@ -70,3 +70,9 @@ test('server guides include channel topics and approved pinned guidance without 
  setup();channels.find(c=>c.id===nav).topic='Ask general Lithium questions here';const get=rest.get;rest.get=async route=>route===`/channels/${nav}/messages/pins`?{items:[{message:{id:message,author:{id:other},content:'Use the forum to post feature suggestions',timestamp:'2026-12-02T10:00:00Z'}}]}:get(route);initServerContext(rest,()=>selected);
  const data=await createServerReader(customer).read('guide around the server');assert.match(data.directory.find(d=>d.name==='general').topic,/Ask general/);assert.ok(data.publications.some(p=>p.text.includes('feature suggestions')));assert.ok(!reads.includes(`/channels/${nav}/messages`));
 });
+test('read-only info channels use approved recent guidance when unpinned; history permission loss invalidates it',async()=>{
+ setup();const get=rest.get;rest.get=async route=>route===`/channels/${nav}/messages/pins`?{items:[]}:route===`/channels/${nav}/messages`?[{id:message,author:{id:other},content:'Official purchase information',timestamp:'2026-12-02T10:00:00Z'}]:get(route);initServerContext(rest,()=>selected);
+ const reader=createServerReader(customer),data=await reader.read('guide');assert.ok(data.publications.some(p=>p.text.includes('Official purchase')));
+ channels.find(c=>c.id===nav).permission_overwrites.push({id:customer,type:1,deny:'65536',allow:'0'});await assert.rejects(reader.resolve('Uncited summary'));
+ const next=await createServerReader(customer).read('guide');assert.ok(!next.publications.some(p=>p.text.includes('Official purchase')));
+});
