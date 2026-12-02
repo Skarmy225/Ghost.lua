@@ -61,9 +61,32 @@ export function parseDataLiteral(source,name){
 }
 let statusCache;
 export async function getServiceStatus({signal}={}){
- if(statusCache&&Date.now()-statusCache.at<600000)return statusCache.value;
+ if(statusCache&&Date.now()-statusCache.at<30000)return statusCache.value;
  try{const status=parseDataLiteral(await fetchText('https://lithium-exec.com/status-data.js',signal),'LITHIUM_STATUS');const changes=parseDataLiteral(await fetchText('https://lithium-exec.com/changelog-data.js',signal),'LITHIUM_CHANGELOG');
   if(!['working','updating','down'].includes(status.state)||!Array.isArray(changes))throw new Error('Invalid status');
   const value={state:status.state,client_version:redact(String(status.roblox||'')).slice(0,80),note:redact(String(status.note||'')).slice(0,500),updated:String(status.updated||'').slice(0,10),releases:changes.slice(0,3).map(c=>({version:redact(String(c.version||'')).slice(0,80),date:String(c.date||'').slice(0,10),title:redact(String(c.title||'')).slice(0,200),items:(Array.isArray(c.items)?c.items:[]).slice(0,10).map(i=>redact(String(i)).slice(0,300))}))};statusCache={at:Date.now(),value};return value;
- }catch{return {available:false,message:'Current service status could not be verified. Request staff.'};}
+ }catch{return {available:false,message:'Website status could not be retrieved. Use the configured server status indicator if available; do not infer working status.'};}
+}
+
+export function parseWebsiteCatalog(html,checkoutSource=''){
+ const section=html.match(/<section\b[^>]*\bid=["']pricing["'][^>]*>([\s\S]*?)<\/section>/i)?.[1];
+ if(!section)throw new Error('Pricing section missing');
+ const plans=[...section.matchAll(/<article\b[^>]*>([\s\S]*?)<\/article>/gi)].slice(0,10).map(([,article])=>{
+  const field=name=>stripHtml(article.match(new RegExp(`<[^>]+class=["'](?:[^"']*\\s)?${name}(?:\\s[^"']*)?["'][^>]*>([\\s\\S]*?)<\\/[^>]+>`,'i'))?.[1]||'');
+  const name=field('plan__name'),price=field('plan__price'),period=field('plan__period');
+  const features=[...article.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi)].map(m=>redact(stripHtml(m[1])).slice(0,180)).slice(0,8);
+  return {name:redact(name).slice(0,60),price:redact(price).slice(0,60),period:redact(period).slice(0,80),features};
+ }).filter(p=>p.name&&p.price);
+ if(!plans.length)throw new Error('No current public plans');
+ let checkoutConfigured=false;try{const products=parseDataLiteral(checkoutSource,'LITHIUM_KOMERZA');checkoutConfigured=['starter','pro','lifetime'].some(k=>typeof products[k]?.productId==='string'&&/^[a-f0-9-]{36}$/i.test(products[k].productId));}catch{}
+ return {plans,pricing_url:'https://lithium-exec.com/#pricing',direct_sales:checkoutConfigured,checkout:checkoutConfigured?'Choose a plan on the website, sign in, then use Pay on the dashboard to open the embedded checkout.':'Checkout configuration not confirmed.',payment_methods:{verified:false,methods:[],message:'The public pricing/config pages do not disclose the merchant-enabled payment methods. Do not infer PayPal/card support from general Komerza capabilities. Use live merchant payment metadata if supplied; otherwise explain this specific limitation and exact checkout steps.'}};
+}
+export async function getWebsiteCatalog({signal,fetchSource=fetchText}={}){
+ try{
+  const [html,checkout]=await Promise.all([fetchSource('https://lithium-exec.com/',signal),fetchSource('https://lithium-exec.com/komerza-config.js',signal).catch(()=>'')]);
+  const result=parseWebsiteCatalog(html,checkout);
+  // Optional public, merchant-maintained metadata. Never fetch arbitrary provider/account URLs.
+  try{const meta=JSON.parse(await fetchSource('https://lithium-exec.com/support-commerce.json',signal));const updated=Date.parse(meta.updated_at);if(meta.schema===1&&Number.isFinite(updated)&&updated<=Date.now()+60000&&updated>Date.now()-86400000&&Array.isArray(meta.payment_methods)&&meta.payment_methods.length<=20&&meta.payment_methods.every(x=>typeof x==='string'&&/^[\p{L}\p{N} ()+.,/-]{1,60}$/u.test(x))&&meta.payment_methods.length){result.payment_methods={verified:true,methods:meta.payment_methods,updated_at:meta.updated_at,source:'https://lithium-exec.com/support-commerce.json',message:'Merchant-published enabled methods; final availability may vary by country/order.'};}}catch{signal?.throwIfAborted();}
+  return {available:true,checked_at:new Date().toISOString(),...result};
+ }catch{signal?.throwIfAborted();return {available:false,message:'Live public website pricing could not be read; do not quote remembered prices as current.'};}
 }

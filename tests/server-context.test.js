@@ -62,3 +62,11 @@ test('a failed feed does not remove a checked navigation link or imply no announ
  setup();const get=rest.get;rest.get=async route=>{if(route===`/channels/${news}/messages`)throw new Error('Unavailable');return get(route);};initServerContext(rest,()=>selected);
  const reader=createServerReader(customer),result=await reader.read('latest news');assert.equal(result.publications.length,0);assert.equal(result.unavailable[0].kind,'announcements');const ref=result.directory.find(d=>d.name==='announcements').reference;assert.equal(await reader.resolve(ref),`<#${news}>`);
 });
+test('verified role is checked live, verification directions excluded, and status counter has an explicit displayed state',async()=>{
+ setup();const verify='1542551755924185208';selected.navigation.push(verify);channels.push({...channels.find(c=>c.id===nav),id:verify,name:'verify'});channels.find(c=>c.id===status).name='Executor Status: \u{1f534}';
+ initServerContext(rest,()=>selected,()=>verified);const data=await createServerReader(customer).read('server guide and executor status');assert.equal(data.customer.verified,true);assert.ok(!data.directory.some(d=>d.name==='verify'));assert.equal(data.statusIndicators[0].state,'down');assert.ok(!JSON.stringify(data.customer).includes(verified));
+});
+test('server guides include channel topics and approved pinned guidance without reading general chat history',async()=>{
+ setup();channels.find(c=>c.id===nav).topic='Ask general Lithium questions here';const get=rest.get;rest.get=async route=>route===`/channels/${nav}/messages/pins`?{items:[{message:{id:message,author:{id:other},content:'Use the forum to post feature suggestions',timestamp:'2026-12-02T10:00:00Z'}}]}:get(route);initServerContext(rest,()=>selected);
+ const data=await createServerReader(customer).read('guide around the server');assert.match(data.directory.find(d=>d.name==='general').topic,/Ask general/);assert.ok(data.publications.some(p=>p.text.includes('feature suggestions')));assert.ok(!reads.includes(`/channels/${nav}/messages`));
+});

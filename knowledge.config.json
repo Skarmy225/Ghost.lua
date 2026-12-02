@@ -6,6 +6,7 @@
     "https://lithium-exec.com/privacy"
   ],
   "discord_channels": [],
+  "verification_channels": ["1542551755924185208"],
   "notes_file": "knowledge.md",
   "server_audience_roles": [
     "1524158831540572441"

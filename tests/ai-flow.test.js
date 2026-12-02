@@ -96,3 +96,7 @@ test('a provider omitting the optional server query uses this customer question 
  const serverReader={read:async query=>{queried=query;return {reference:'[SERVER_fallback_1]'};},resolve:async text=>text.replace('[SERVER_fallback_1]','<#555555555555555555>')};
  assert.equal(await askAI([{role:'user',content:'Where is the reseller channel?'}],{...context,serverReader}),'Use <#555555555555555555>.');assert.equal(queried,'Where is the reseller channel?');
 });
+test('pricing questions receive fresh catalog before first model call, with quoteable prices and no invented payment methods',async()=>{
+ packets=[];let calls=0;handler=()=>answer('Pro is $10 for 30 days.');const result=await askAI([{role:'user',content:'What prices do you have?'}],{...context,getWebsiteCatalog:async()=>{calls++;return {available:true,plans:[{name:'Pro',price:'$10',period:'30 days'}],payment_methods:{verified:false}};}});
+ assert.equal(result,'Pro is $10 for 30 days.');assert.equal(calls,1);assert.match(packets[0].messages[0].content,/Fresh public website facts/);assert.match(packets[0].messages[0].content,/\$10/);assert.match(packets[0].messages[0].content,/Never send an already verified customer/);
+});

@@ -5,6 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { Routes } from '@discordjs/core';
 import { config } from './config.js';
 import { askAI } from './ai.js';
+import {startTyping} from './typing.js';
 import { resetHwid } from './account.js';
 import { store, isOwner, reserveAiCall } from './settings.js';
 import { safeLog, signTicket, matches, redact } from './security.js';
@@ -15,7 +16,7 @@ import { FLAGS, card, v2Private, notice, textsOf, ticketPanel, ticketUsesAi, tic
 
 let rest, archive=archiveTranscript, botId = '', stopping = false;
 const aiOperations = new Set();
-export function initTickets(r,archiveFn=archiveTranscript) { rest = r;archive=archiveFn;initServerContext(r,()=>store.data.serverKnowledgeSources||{}); }
+export function initTickets(r,archiveFn=archiveTranscript) { rest = r;archive=archiveFn;initServerContext(r,()=>store.data.serverKnowledgeSources||{},()=>store.data.verification?.role||''); }
 export function setBotUser(id) { botId = id; }
 const channels = new Set(), opening = new Set(), closing = new Set(), busy = new Set(), pending = new Map();
 const controls=new Set();
@@ -247,7 +248,7 @@ export async function runAnswer(id) {
   if (stopping) return;
   if (busy.has(id) || busy.size >= 1) return answerSoon(id, 10000);
   busy.add(id);
-  const typing = setInterval(() => rest.post(Routes.channelTyping(id)).catch(()=>{}), 8000);
+  let stopTyping=()=>{};
   try {
     const t = await ticketOf(id);
     if (!t?.ai || t.aiMode===false || t.closing || t.closeConfirmation || !t.consent || !config.aiEnabled || !config.aiKey) return;
@@ -266,6 +267,7 @@ export async function runAnswer(id) {
     let resolutionClose=null,resolutionQuestionPosted=false;
     const isCurrent=()=>!resolutionClose&&!resolutionQuestionPosted&&!stopping&&store.data.tickets[id]===t&&t.ai&&!t.closing&&!t.closeConfirmation&&config.aiEnabled&&(t.generation||0)===generation&&(config.revision||0)===revision;
     const handoff=async(reason='Support needs staff review')=>{if(!isCurrent())return;await requestStaff(id,t,{silent:true,reason});await refreshTicketPanel(id,t);};
+    stopTyping=startTyping(rest,id,isCurrent);
     const answer = await askAI(convo, {owner:t.owner,ticketId:t.ticketId,displayName:t.ownerName,resolutionPending:!!(t.resolutionCheck&&t.resolutionCheck.expires>Date.now()),isCurrent,
       onGuard:async reasons=>{await handoff('Automated safety check needs review: '+reasons.join(', '));},
       reportIntent:async(intent,reason)=>{if(!isCurrent())throw new Error('Ticket changed');const result=recordSupportIntent(t,convo.at(-1)?.messageId||`opening:${t.ticketId}`,intent);await store.save();if(result.handoff)await handoff(reason);return result;},
@@ -300,7 +302,7 @@ export async function runAnswer(id) {
     if (!answer) {await requestStaff(id,t,{silent:true,reason:'AI response unavailable; continue support here'}).catch(e=>safeLog('[staff-request]',e));await store.save();await refreshTicketPanel(id,t);return;}
     await rest.post(Routes.channelMessages(id),{body:{content:answer.slice(0,1900),flags:4096,allowed_mentions:{parse:[]}}});
     t.lastReplyAt=Date.now();await store.save();
-  } finally { clearInterval(typing); busy.delete(id); }
+  } finally { stopTyping(); busy.delete(id); }
 }
 async function conversation(id, t) {
   // Keep legacy opening descriptions, but new tickets start with the customer's first message.

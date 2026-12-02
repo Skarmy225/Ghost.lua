@@ -51,6 +51,7 @@ export function createSupportTools(ctx, options = {}) {
     tool('check_my_submitted_keys', 'Check the exact key(s) the customer already supplied, only against their own linked purchases/redemptions. No key input is accepted; return masked verification only.'),
     tool('report_support_intent', 'Classify the latest customer turn in context. Confusion, repetition, anger and questions about Lithium are support. Count only clearly unrelated turns; never label a customer stupid.', {intent:{type:'string',enum:['support','off_topic','explicit_no_support']},reason:{type:'string',minLength:1,maxLength:240}}, ['intent','reason']),
     tool('get_service_status', 'Read verified current Lithium service status, version and known issues.'),
+    tool('get_website_catalog','Read live official website plan cards, current prices, durations, direct checkout directions and verified merchant payment methods. Use for prices, plan options, buying directly, PayPal and card questions.'),
     ...(typeof ctx.serverContext==='function'?[tool('get_server_context','Find customer-visible server channels, public reseller forum listings, official announcements and published status. Use this for server navigation and what is happening. Query describes the need; no channel IDs or identities are accepted.',{query:{type:'string',minLength:1,maxLength:500}},[])]:[]),
     tool('search_knowledge', 'Search verified Lithium support guidance.', { query: { type: 'string', minLength: 1, maxLength: 500 } }, ['query']),
     ...(downloads.length ? [tool('get_download', 'Send an approved plan-eligible download as a bot link button.', { item_id: { type: 'string', enum: downloads.map(item => item.id) } }, ['item_id'])] : []),
@@ -109,6 +110,7 @@ export function createSupportTools(ctx, options = {}) {
         case 'check_my_submitted_keys': result = await checkMySubmittedKeys(owner,submittedKeys,{signal:ctx.signal});break;
         case 'report_support_intent': result=typeof ctx.reportIntent==='function'?await ctx.reportIntent(args.intent,redact(args.reason)):{handoff:false};break;
         case 'get_service_status': result = typeof ctx.getServiceStatus === 'function' ? { information: safeText(await ctx.getServiceStatus({ signal: ctx.signal })) } : { available: false }; break;
+        case 'get_website_catalog': result=typeof ctx.getWebsiteCatalog==='function'?{information:safeText(await ctx.getWebsiteCatalog({signal:ctx.signal}))}:{available:false};break;
         case 'get_server_context': result=typeof ctx.serverContext==='function'?{information:safeText(await ctx.serverContext(redact(args.query??String(ctx.serverQuery||'server navigation').slice(0,500))))}:{available:false};break;
         case 'search_knowledge': result = typeof ctx.searchKnowledge === 'function' ? { passages: safeText(await ctx.searchKnowledge(redact(args.query), { signal: ctx.signal })) } : { available: false }; break;
         case 'get_download': result = await getDownload(args.item_id); break;
