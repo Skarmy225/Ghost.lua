@@ -1,5 +1,6 @@
 import {serverSourceDefinitions,validateServerSelections,inspectServerSources,SERVER_SCOPES,clearServerCache} from './server-context.js';
 import {adminCard} from './admin-layout.js';
+import {verificationAdmin} from './verification.js';
 import {randomBytes} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {Routes} from '@discordjs/core';
@@ -37,12 +38,13 @@ const btn=(label,action,style=2)=>({type:2,style,label,custom_id:`admin:${action
 const rows=buttons=>{const out=[];for(let i=0;i<buttons.length;i+=5)out.push({type:1,components:buttons.slice(i,i+5)});return out;};
 const mention=id=>id||'Not set';
 export function adminPanel(page='home',notice=''){
+ if(page==='verification')return verificationAdmin(notice);
  if(['tickets','ai'].includes(page))page='support';
  let title,description,buttons=[],fields=[],colour=0x5865f2;
  const go=(label,page,style=2)=>btn(label,`page:${page}`,style);
  if(page==='home'){
   title='Lithium control centre';description='Choose an area below. This panel stays here and updates as you use it. Only configured bot owners can use its controls.';
-  fields=[{name:'Bot',value:'General setup, appearance, backups and maintenance.',inline:true},{name:'Functions',value:'Ticket support: ticket controls and its AI assistant in one function.',inline:true}];
+  fields=[{name:'Bot',value:'General setup, appearance, backups and maintenance.',inline:true},{name:'Functions',value:'Ticket support and website-linked member verification.',inline:true}];
   buttons=[go('Bot','bot',1),go('Functions','functions',3)];
  }else if(page==='bot'){
   title='Bot';description='Native bot options, separate from individual functions.';
@@ -51,7 +53,7 @@ export function adminPanel(page='home',notice=''){
   title='Bot / Setup';description='General bot setup, separate from tickets and AI.';fields=[{name:'Website',value:config.siteUrl||'Not set'}];buttons=[btn('Website link','group:botSetup',1),go('Back','bot')];
  }else if(page==='functions'){
   title='Functions';description='Choose a function. Setup contains essentials; Settings opens all of its tuning parameters together.';colour=0x2ecc71;
-  buttons=[go('Ticket support','support',1),go('Back','home')];
+  buttons=[go('Ticket support','support',1),go('Verification','verification',3),go('Back','home')];
  }else if(page==='support'){
   title='Functions / Ticket support';description='Tickets and their AI assistant belong to the same support function. Setup contains essentials; Settings opens the detailed parameters together.';
   fields=[{name:'Tickets',value:`Moderator role: ${mention(config.staffRole)}\nCategory: ${mention(config.ticketCategory)}\nLogs: ${mention(config.logChannel)}`,inline:true},{name:'AI assistant',value:`Function: ${config.ticketAiEnabled===false?'Off':'On'}\nKey: ${config.activeAiName||'Not configured'}\n${config.aiDailyLimit} calls/day · ${config.aiMaxReplies} replies/ticket`,inline:true}];

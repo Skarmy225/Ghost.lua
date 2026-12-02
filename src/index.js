@@ -12,6 +12,7 @@ import { handleAdmin, adminCommand } from './admin.js';
 import { safeLog } from './security.js';
 import {startKnowledge,stopKnowledge} from './knowledge.js';
 import {purgeUploads} from './support-storage.js';
+import {panelCommand,handleVerification,startVerification,stopVerification} from './verification.js';
 import {handleTranscriptView,rememberTranscriptView,forgetTranscriptView,startTranscriptCleanup,stopTranscriptViews} from './transcript-view.js';
 await initSettings();
 let shuttingDown = false;
@@ -36,16 +37,14 @@ client.once(GatewayDispatchEvents.Ready, async ({ data }) => {
   console.log(`Logged in as ${data.user.username} (${data.user.id})`);
   try {
     // Upsert only our commands: never bulk-delete unrelated commands from the application.
-    for (const command of [adminCommand, {
-      name: 'panel', description: 'Post the support ticket panel', type: 1,
-      default_member_permissions: '0', contexts: [0],
-    }]) await rest.post(Routes.applicationGuildCommands(config.appId, config.guildId), {body: command});
+    for (const command of [adminCommand,panelCommand]) await rest.post(Routes.applicationGuildCommands(config.appId, config.guildId), {body: command});
     console.log("/admin and /panel are registered");
   } catch (e) {
     safeLog("[command-register]", e);
     return;
   }
   ready = true;
+  startVerification(rest);
   startTranscriptCleanup(rest);
   startKnowledge(rest);
   const cleanup=()=>purgeUploads().catch(e=>safeLog('[upload-retention]',e));
@@ -64,7 +63,7 @@ client.on(GatewayDispatchEvents.ChannelDelete, ({ data }) => {forgetChannel(data
 
 client.on(GatewayDispatchEvents.InteractionCreate, ({ data }) => {
   if (shuttingDown || data.guild_id !== config.guildId) return;
-  track((async () => {if(!await handleAdmin(rest,data)&&!await handleTranscriptView(rest,data))await onInteraction(data);})());
+  track((async () => {if(!await handleVerification(rest,data)&&!await handleAdmin(rest,data)&&!await handleTranscriptView(rest,data))await onInteraction(data);})());
 });
 client.on(GatewayDispatchEvents.MessageCreate, ({ data }) => {
   if (data.guild_id !== config.guildId) return;
@@ -83,7 +82,7 @@ if (config.port) {
 
 process.on('unhandledRejection', e => {safeLog('[unhandled]', e); shutdown(1);});
 async function shutdown(code = 0) {
-  if (shuttingDown) return; shuttingDown = true; ready = false; stopTranscriptViews();stopKnowledge();clearInterval(retentionTimer); const answers = stopTickets();
+  if (shuttingDown) return; shuttingDown = true; ready = false; stopVerification();stopTranscriptViews();stopKnowledge();clearInterval(retentionTimer); const answers = stopTickets();
   // Let in-flight bounded requests finish before releasing the single-writer lease.
   setTimeout(() => process.exit(code), 28000).unref();
   await gateway.destroy().catch(() => {});
