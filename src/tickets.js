@@ -5,7 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { Routes } from '@discordjs/core';
 import { config } from './config.js';
 import { askAI } from './ai.js';
-import {startTyping} from './typing.js';
+import {startTyping,stopChannelTyping,stopAllTyping} from './typing.js';
 import { resetHwid } from './account.js';
 import { store, isOwner, reserveAiCall } from './settings.js';
 import { safeLog, signTicket, matches, redact } from './security.js';
@@ -28,13 +28,14 @@ export function rememberChannel(ch) {
   else channels.delete(ch.id);
 }
 export function forgetChannel(id) {
+  stopChannelTyping(id);
   const removed=store.data.tickets[id];
   if(removed?.staffAlertMessage&&removed.staffAlertChannel)rest.delete(Routes.channelMessage(removed.staffAlertChannel,removed.staffAlertMessage)).catch(e=>{if(e.status!==404)safeLog('[staff-alert-cleanup]',e);});
   if(removed?.ticketId)markUploadsClosed(removed.ticketId).catch(e=>safeLog('[upload-close]',e));
   channels.delete(id); clearTimeout(pending.get(id)); pending.delete(id);
   delete store.data.tickets[id]; store.save().catch(e => safeLog('[store-delete]', e));
 }
-export function stopTickets() { stopping = true; for (const timer of pending.values()) clearTimeout(timer); pending.clear(); return Promise.allSettled([...aiOperations]); }
+export function stopTickets() { stopping = true; stopAllTyping(); for (const timer of pending.values()) clearTimeout(timer); pending.clear(); return Promise.allSettled([...aiOperations]); }
 export async function recoverTicket(id) {
   const t = store.data.tickets[id];
   if (!t || closing.has(id) || opening.has(t.owner)) throw new Error('No recoverable ticket');
@@ -55,7 +56,7 @@ async function ticketOf(id) {
 }
 async function setAi(id, t, on) {
   t.ai = on; t.generation = (t.generation || 0) + 1;
-  if (!on) { clearTimeout(pending.get(id)); pending.delete(id);delete t.resolutionCheck; }
+  if (!on) { stopChannelTyping(id);clearTimeout(pending.get(id)); pending.delete(id);delete t.resolutionCheck; }
   await store.save();
 }
 const discordName = u => u?.username ? `${u.global_name ? u.global_name+' (@' : '@'}${u.username}${u.discriminator&&u.discriminator!=='0'?'#'+u.discriminator:''}${u.global_name?')':''}` : 'Unknown user';

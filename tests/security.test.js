@@ -80,6 +80,7 @@ test('automatic off-topic handoff is silent to the customer, alerts staff once a
  const t={ticketId:'cc1234567890abcd',owner:customer,ownerName:'Customer',headerId:'header',ai:true,aiMode:true,consent:true,aiCalls:0,offTopicTurns:2,intentTurn:'earlier'};store.data.tickets[channel]=t;store.data.usage={};
  const topic=`lithium-ticket:${customer}:${signTicket(store.key,config.guildId,channel,customer)}`;const posts=[],panels=[];
  const fake={get:async route=>route===`/channels/${channel}`?{guild_id:config.guildId,topic,permission_overwrites:[]}:route===`/channels/${logs}`?{guild_id:config.guildId,type:0,permission_overwrites:[{id:config.guildId,deny:'1024',allow:'0'}]}:[{id:'current-turn',author:{id:customer},content:'Tell me another unrelated joke'}],post:async(route,o)=>{posts.push({route,...o});return {id:'alert'};},patch:async(route,o)=>{if(route.endsWith('/messages/header'))panels.push(o.body);}};
+ const getBeforeHandoff=fake.get;fake.get=async route=>{if(route===`/channels/${logs}`)assert.equal(posts.find(p=>p.route.endsWith('/typing'))?.signal?.aborted,true,'Typing must be cancelled before staff channel lookup');return getBeforeHandoff(route);};
  tickets.initTickets(fake);tickets.setBotUser(config.appId);const original=globalThis.fetch;
  globalThis.fetch=async()=>new Response(JSON.stringify({choices:[{message:{tool_calls:[{id:'intent',type:'function',function:{name:'report_support_intent',arguments:JSON.stringify({intent:'off_topic',reason:'Three consecutive unrelated requests'})}}]}}]}));
  try{
