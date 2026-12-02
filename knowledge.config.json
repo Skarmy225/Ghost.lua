@@ -1,5 +1,105 @@
 {
-  "site_pages": ["https://lithium-exec.com/", "https://lithium-exec.com/docs", "https://lithium-exec.com/terms", "https://lithium-exec.com/privacy"],
+  "site_pages": [
+    "https://lithium-exec.com/",
+    "https://lithium-exec.com/docs",
+    "https://lithium-exec.com/terms",
+    "https://lithium-exec.com/privacy"
+  ],
   "discord_channels": [],
-  "notes_file": "knowledge.md"
+  "notes_file": "knowledge.md",
+  "server_audience_roles": [
+    "1524158831540572441"
+  ],
+  "server_publisher_roles": [
+    "1531660951361683570",
+    "1575961765064482980",
+    "1576257283023831151"
+  ],
+  "server_sources": [
+    {
+      "id": "1542551755924185208",
+      "scope": "navigation",
+      "purpose": "Server verification and access"
+    },
+    {
+      "id": "1575957785194143814",
+      "scope": "navigation",
+      "purpose": "Server rules"
+    },
+    {
+      "id": "1576369030405820526",
+      "scope": "navigation",
+      "purpose": "Official purchase information"
+    },
+    {
+      "id": "1524935538954600619",
+      "scope": "navigation",
+      "purpose": "Open a private support ticket"
+    },
+    {
+      "id": "1575958558812405872",
+      "scope": "navigation",
+      "purpose": "General community discussion"
+    },
+    {
+      "id": "1575958600075972619",
+      "scope": "navigation",
+      "purpose": "Product suggestions"
+    },
+    {
+      "id": "1575958646570094684",
+      "scope": "navigation",
+      "purpose": "Community media"
+    },
+    {
+      "id": "1575958211587211284",
+      "scope": "navigation",
+      "purpose": "Product showcases"
+    },
+    {
+      "id": "1575957878362083429",
+      "scope": "navigation",
+      "purpose": "Giveaways and events"
+    },
+    {
+      "id": "1575957847743668455",
+      "scope": "navigation",
+      "purpose": "Public partners"
+    },
+    {
+      "id": "1576388717332009160",
+      "scope": "navigation",
+      "purpose": "Community voice chat"
+    },
+    {
+      "id": "1575958348946481192",
+      "scope": "resellers",
+      "purpose": "Customer-visible reseller forum listings; consult the original post for the seller and terms"
+    },
+    {
+      "id": "1542554658843656232",
+      "scope": "announcements",
+      "purpose": "Official announcements"
+    },
+    {
+      "id": "1575958157862244472",
+      "scope": "announcements",
+      "purpose": "Published Lithium updates"
+    },
+    {
+      "id": "1575958241391677530",
+      "scope": "announcements",
+      "purpose": "Upcoming releases and plans; not a guaranteed ETA"
+    },
+    {
+      "id": "1575958465690734722",
+      "scope": "announcements",
+      "purpose": "Published Roblox update notices"
+    },
+    {
+      "id": "1575957611453485086",
+      "scope": "status",
+      "purpose": "Published executor status indicator in the channel name"
+    }
+  ]
 }

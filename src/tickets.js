@@ -1,4 +1,5 @@
 import {RESOLUTION_QUESTION,confirmsResolution} from './ticket-resolution.js';
+import {initServerContext} from './server-context.js';
 import {recordSupportIntent} from './support-intent.js';
 import { randomBytes } from 'node:crypto';
 import { Routes } from '@discordjs/core';
@@ -14,7 +15,7 @@ import { FLAGS, card, v2Private, notice, textsOf, ticketPanel, ticketUsesAi, tic
 
 let rest, archive=archiveTranscript, botId = '', stopping = false;
 const aiOperations = new Set();
-export function initTickets(r,archiveFn=archiveTranscript) { rest = r;archive=archiveFn; }
+export function initTickets(r,archiveFn=archiveTranscript) { rest = r;archive=archiveFn;initServerContext(r,()=>store.data.serverKnowledgeSources||{}); }
 export function setBotUser(id) { botId = id; }
 const channels = new Set(), opening = new Set(), closing = new Set(), busy = new Set(), pending = new Map();
 const controls=new Set();

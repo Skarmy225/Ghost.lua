@@ -76,3 +76,16 @@ test('aborting the reply deadline stops a hanging tool callback without waiting 
  const operation=askAI([{role:'user',content:'I want to change my linked PC'}],{...context,signal:ctrl.signal,confirmHwidReset:async()=>{entered();return new Promise(()=>{});}});
  await waiting;ctrl.abort();assert.equal(await operation,null);assert.equal(packets.length,1);
 });
+
+test('server guidance is retrieved as untrusted data and checked references resolve only after output filtering',async()=>{
+ packets=[];let read=false,resolved=false;
+ handler=()=>packets.length===1?call('get_server_context',{query:'server suggestions'}):answer('Post it in [SERVER_test_1].');
+ const serverReader={read:async query=>{read=true;assert.equal(query,'server suggestions');return {directory:[{name:'suggestions',reference:'[SERVER_test_1]'}]};},resolve:async text=>{resolved=true;assert.equal(text,'Post it in [SERVER_test_1].');return 'Post it in <#555555555555555555>.';}};
+ assert.equal(await askAI([{role:'assistant',content:'Earlier: <#666666666666666666>'},{role:'user',content:'Where can I post a suggestion?'}],{...context,serverReader}),'Post it in <#555555555555555555>.');
+ assert.ok(read&&resolved);assert.match(packets[1].messages.at(-1).content,/<attachment>/);assert.ok(!JSON.stringify(packets).includes('555555555555555555'));assert.ok(!JSON.stringify(packets).includes('666666666666666666'));
+});
+
+test('a permission change at final reference resolution suppresses the entire reply',async()=>{
+ packets=[];handler=()=>answer('A new update was posted.');
+ const result=await askAI([{role:'user',content:'What is happening?'}],{...context,serverReader:{resolve:async()=>{throw new Error('Permission revoked');}}});assert.equal(result,null);
+});

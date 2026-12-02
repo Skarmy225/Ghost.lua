@@ -1,3 +1,4 @@
+import {serverSourceDefinitions,validateServerSelections,inspectServerSources,SERVER_SCOPES,clearServerCache} from './server-context.js';
 import {adminCard} from './admin-layout.js';
 import {randomBytes} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
@@ -14,7 +15,7 @@ import {deleteTranscriptLogs} from './transcripts.js';
 import {closeAllTranscriptViews} from './transcript-view.js';
 import {rebuildKnowledge,knowledgeStatus} from './knowledge.js';
 export const adminCommand={name:'admin',description:'Open the bot management panel',type:1,default_member_permissions:'0',contexts:[0]};
-const forms=new Map();
+const forms=new Map();let serverChanges=Promise.resolve();
 const spec={
   staffRole:['Moderator role','Support team role; applies to new tickets.'],
   ticketCategory:['Ticket category','Where new ticket channels are created.'],
@@ -59,9 +60,9 @@ export function adminPanel(page='home',notice=''){
   title='Ticket support / Transcripts';description='Delete all saved ticket archives, their transcript log messages and temporary replay channels. Open tickets are kept. Git history can still retain previous commits; this is not a purge of GitHub history.';
   buttons=[btn('Delete every transcript','transcripts-delete',4),go('Back','support')];
  }else if(page==='knowledge'){
-  const state=knowledgeStatus();title='Ticket support / Knowledge and integrations';description='Approved website pages, public Discord FAQ pins and team notes. Reload updates the search index without posting in server channels.';
-  fields=[{name:'Knowledge',value:`Passages: ${state.passages}\nPublic channels: ${state.channels}\nLast refresh: ${state.lastRefresh||'Not loaded'}\nUnavailable sources: ${state.failures.length}`},{name:'Account and file storage',value:config.supabaseServiceKey?'Credential present — backend/migration still requires validation.':'Not connected. Configure the backend credential privately in Northflank; never enter it in Discord.'},{name:'Sources and downloads',value:'Edit knowledge.config.json and downloads.json in the source repository. Empty lists grant no access. Team instructions are in AI settings.'}];
-  buttons=[btn('Reload knowledge','knowledge-reload',1),go('Back','support')];
+  const state=knowledgeStatus();title='Ticket support / Knowledge and integrations';description='Approved website pages, public Discord FAQ pins and team notes. Server reading uses its own checked channel list. Reload updates the search index without posting in server channels.';
+  fields=[{name:'Knowledge',value:`Passages: ${state.passages}\nPublic channels: ${state.channels}\nLast refresh: ${state.lastRefresh||'Not loaded'}\nUnavailable sources: ${state.failures.length}`},{name:'Discord server context',value:`Configured sources: ${serverSourceDefinitions().length}\nCustomer permissions are checked live. Open Server channels to see readiness and edit selections.`},{name:'Account and file storage',value:config.supabaseServiceKey?'Credential present — backend/migration still requires validation.':'Not connected. Configure the backend credential privately in Northflank; never enter it in Discord.'},{name:'Sources and downloads',value:'Manage Discord sources with Server channels. Website pages and release downloads are in knowledge.config.json and downloads.json. Team instructions are in AI settings.'}];
+  buttons=[go('Server channels','serverSources',1),btn('Reload knowledge','knowledge-reload',1),go('Back','support')];
  }else if(page==='ticketSetup'){
   title='Tickets / Setup';description='Choose the moderator role and channels below. Existing tickets keep their original permissions.';
   buttons=[btn('Moderator role','pick:staffRole',1),btn('Ticket category','pick:ticketCategory',1),btn('Transcript channel','pick:logChannel',1),go('Back','support')];
@@ -80,6 +81,7 @@ export function adminPanel(page='home',notice=''){
 const reply=(rest,i,content)=>rest.post(Routes.interactionCallback(i.id,i.token),{body:{type:4,data:{content,flags:64,allowed_mentions:{parse:[]}}}});
 const field=(data,name)=>data.components?.flatMap(c=>[c.component,...(c.components||[])]).find(c=>c?.custom_id===name)?.value??'';
 async function show(rest,i,page,notice=''){
+ if(page==='serverSources'){await rest.post(Routes.interactionCallback(i.id,i.token),{body:{type:6}});return rest.patch(Routes.webhookMessage(config.appId,i.token),{body:await serverSourcesPanel(rest,notice)});}
  if(page==='ticketSetup'){await rest.post(Routes.interactionCallback(i.id,i.token),{body:{type:6}});return rest.patch(Routes.webhookMessage(config.appId,i.token),{body:await ticketSetupPanel(rest,notice)});}
  return rest.post(Routes.interactionCallback(i.id,i.token),{body:{type:7,data:adminPanel(page,notice)}});
 }
@@ -93,7 +95,7 @@ function input(name,label,value='',secret=false,required=true,description=''){
 }
 async function modal(rest,i,details,title,components){const id=session(i,details);await rest.post(Routes.interactionCallback(i.id,i.token),{body:{type:9,data:{custom_id:`admin:form:${id}`,title,components}}});}
 async function complete(rest,i,s,page,notice){
- const body=page==='ticketSetup'?await ticketSetupPanel(rest,notice):adminPanel(page,notice);
+ const body=page==='ticketSetup'?await ticketSetupPanel(rest,notice):page==='serverSources'?await serverSourcesPanel(rest,notice):adminPanel(page,notice);
  if(s.message)await rest.patch(Routes.channelMessage(s.channel,s.message),{body});
  else await rest.patch(Routes.webhookMessage(config.appId,i.token),{body});
 }
@@ -139,6 +141,18 @@ export async function handleAdmin(rest,i){
    const result=await refreshTicketAiPanels();notice=`AI ${name==='on'?'enabled':'disabled'}.${result.failed?' Some panels could not be refreshed; use their controls to refresh them.':''}`;
   }catch(e){safeLog('[ticket-ai-toggle]',e);notice='Not changed. To enable AI, add and select a DeepSeek key first.';}
   await complete(rest,i,{channel:i.channel?.id??i.channel_id,message:i.message?.id},'support',notice);return true;
+ }
+ if(action==='server-sources'&&i.type===3){
+  await rest.post(Routes.interactionCallback(i.id,i.token),{body:{type:6}});let notice;
+  const work=serverChanges.then(async()=>{
+   if(!Object.hasOwn(SERVER_SCOPES,name)||!Array.isArray(i.data.values)||i.data.values.length>20)throw new Error('Invalid source selection');
+   const ids=[...new Set(i.data.values)];await validateServerSelections(rest,ids,name);
+   const old=structuredClone(store.data.serverKnowledgeSources||{});store.data.serverKnowledgeSources={...old,[name]:ids};
+   try{await store.save();}catch(e){store.data.serverKnowledgeSources=old;throw e;}
+   config.revision=(config.revision||0)+1;clearServerCache();
+  });serverChanges=work.catch(()=>{});
+  try{await work;notice='Channel selection saved. Customer access is checked on every lookup.';}catch(e){safeLog('[server-sources]',e);notice='Not saved. Choose customer-visible channels; staff, tickets, logs, tests and private channels cannot be sources.';}
+  await complete(rest,i,{channel:i.channel?.id??i.channel_id,message:i.message?.id},'serverSources',notice);return true;
  }
  if(action==='transcripts-delete'&&i.type===3){await modal(rest,i,{action:'transcripts-delete'},'Delete every transcript',[input('confirm','Type DELETE ALL to confirm','','',true,'Removes all ticket archives and replay/log messages. Git history is retained.')]);return true;}
  if(action==='knowledge-reload'&&i.type===3){await rest.post(Routes.interactionCallback(i.id,i.token),{body:{type:6}});let notice;try{const result=await rebuildKnowledge(rest);notice=`Loaded ${result.passages} passages. ${result.failures.length} sources unavailable or excluded.`;}catch{notice='Reload failed. Check source configuration.';}await complete(rest,i,{channel:i.channel?.id??i.channel_id,message:i.message?.id},'knowledge',notice);return true;}
@@ -213,4 +227,15 @@ export async function handleAdmin(rest,i){
   await complete(rest,i,{channel:i.channel?.id??i.channel_id,message:i.message?.id},'maintenance',notice);return true;
  }
  await reply(rest,i,'This control has been replaced. Open /admin again.');return true;
+}
+
+export async function serverSourcesPanel(rest,notice=''){
+ const sources=serverSourceDefinitions(),states=await inspectServerSources(rest),parts=[];
+ for(const [scope,label]of Object.entries(SERVER_SCOPES)){
+  const selected=sources.filter(s=>s.scope===scope);const labels=[];
+  for(const s of selected){const state=states.find(r=>r.source.id===s.id&&r.source.scope===scope);labels.push(state?.ready?`Ready: #${state.channel.name}`:`Unavailable / private: ${s.id}`);}
+  const note=scope==='navigation'?'Names and directions only. Chat messages are never read.':scope==='resellers'?'Public forum starter posts from configured reseller/staff publishers.':scope==='status'?'Published status channels and customer-facing status channel names.':'Recent official posts from read-only customer channels. No general-chat history.';
+  parts.push({type:10,content:`**${label}**\n${note}\n${labels.join('\n')||'Not selected'}`},{type:1,components:[{type:8,custom_id:`admin:server-sources:${scope}`,placeholder:label,min_values:0,max_values:20,channel_types:[0,5,15,...(['navigation','status'].includes(scope)?[2]:[])],default_values:selected.map(s=>({id:s.id,type:'channel'}))}]});
+ }
+ return adminCard({title:'Ticket support / Server channels',description:'Only these sources can reach customer replies. Verified-member access is supported; each customer?s permissions are checked again before a reply. Private staff, tickets, logs and tests are excluded.',fields:notice?[{name:'Result',value:notice}]:[],components:[...parts,{type:1,components:[btn('Back','page:knowledge')]}]});
 }
