@@ -44,7 +44,7 @@ export async function askAI(conversation,context={}){
   await audit('prompt',{messages:messages.map(m=>({role:m.role,text:safeText(textOf(m)),images:Array.isArray(m.content)?m.content.filter(p=>p.type==='image_url').length:0}))});
   const boundary=async(fn,...args)=>{active();const result=await bounded(Promise.resolve(fn?.(...args)));active();return result;};
   const submittedKeys=[...recent].reverse().filter(m=>m.role==='user').map(m=>submittedLicenseKeys(m.screenText??textOf(m))).find(keys=>keys.length)||[];
-  const tools=ctx.owner?createSupportTools({...ctx,signal,submittedKeys,...(serverReader?{serverContext:q=>bounded(serverReader.read(q))}:{}),reportIntent:(intent,reason)=>boundary(ctx.reportIntent,intent,reason),offerResolution:()=>boundary(ctx.offerResolution),confirmResolution:()=>boundary(ctx.confirmResolution),searchKnowledge:modelKnowledge,getServiceStatus:()=>getServiceStatus({signal}),sendDownload:d=>boundary(ctx.sendDownload,d),confirmHwidReset:()=>boundary(ctx.confirmHwidReset),escalate:r=>boundary(ctx.escalate,r)}):null;
+  const tools=ctx.owner?createSupportTools({...ctx,signal,submittedKeys,serverQuery:textOf(recent.at(-1)||{content:''}).slice(0,500),...(serverReader?{serverContext:q=>bounded(serverReader.read(q))}:{}),reportIntent:(intent,reason)=>boundary(ctx.reportIntent,intent,reason),offerResolution:()=>boundary(ctx.offerResolution),confirmResolution:()=>boundary(ctx.confirmResolution),searchKnowledge:modelKnowledge,getServiceStatus:()=>getServiceStatus({signal}),sendDownload:d=>boundary(ctx.sendDownload,d),confirmHwidReset:()=>boundary(ctx.confirmHwidReset),escalate:r=>boundary(ctx.escalate,r)}):null;
   let count=0;const maskedEmails=[];
   while(true){
    active();const enabled=tools&&count<4?tools.schemas:[];

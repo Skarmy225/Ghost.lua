@@ -89,3 +89,10 @@ test('a permission change at final reference resolution suppresses the entire re
  packets=[];handler=()=>answer('A new update was posted.');
  const result=await askAI([{role:'user',content:'What is happening?'}],{...context,serverReader:{resolve:async()=>{throw new Error('Permission revoked');}}});assert.equal(result,null);
 });
+
+test('a provider omitting the optional server query uses this customer question without changing identity',async()=>{
+ packets=[];let queried;
+ handler=()=>packets.length===1?call('get_server_context',{}):answer('Use [SERVER_fallback_1].');
+ const serverReader={read:async query=>{queried=query;return {reference:'[SERVER_fallback_1]'};},resolve:async text=>text.replace('[SERVER_fallback_1]','<#555555555555555555>')};
+ assert.equal(await askAI([{role:'user',content:'Where is the reseller channel?'}],{...context,serverReader}),'Use <#555555555555555555>.');assert.equal(queried,'Where is the reseller channel?');
+});
