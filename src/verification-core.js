@@ -1,7 +1,7 @@
 import {createHash,randomBytes} from 'node:crypto';
 
-export const verificationDefaults=Object.freeze({enabled:false,role:'',antiVpn:true,antiProxy:true,antiTor:true,antiHosting:false,antiAlt:true,minAccountAge:true});
-export const securityChecks=Object.freeze({antiVpn:'VPN blocking',antiProxy:'Proxy blocking',antiTor:'Tor blocking',antiHosting:'Datacentre blocking',antiAlt:'Linked-account / device checks',minAccountAge:'Discord account age (7 days)'});
+export const verificationDefaults=Object.freeze({enabled:false,role:'',antiVpn:true,antiProxy:true,antiTor:true,antiHosting:true,antiAlt:true,minAccountAge:true});
+export const securityChecks=Object.freeze({antiVpn:'VPN blocking',antiProxy:'Proxy blocking',antiTor:'Tor blocking',antiHosting:'Datacentre blocking',antiAlt:'Network / linked-account checks',minAccountAge:'Discord account age (7 days)'});
 export const policyHash=p=>createHash('sha256').update(JSON.stringify(Object.fromEntries(Object.keys(verificationDefaults).map(k=>[k,p[k]])))).digest('hex');
 export const makeChallenge=()=>{const token=randomBytes(32).toString('base64url');return {token,hash:createHash('sha256').update(token).digest('hex')};};
 const snowflake=id=>typeof id==='string'&&/^\d{17,20}$/.test(id);
@@ -21,7 +21,7 @@ export function validateApproval(job,policy,guild,now=Date.now()){
  const e=job.evidence;
  if(!e||e.linked_discord_id!==job.discord_id||e.linked_account_verified!==true||e.single_use_claimed!==true||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(e.account_id||''))return false;
  for(const [toggle,field]of Object.entries({antiVpn:'vpn',antiProxy:'proxy',antiTor:'tor',antiHosting:'hosting'}))if(policy[toggle]&&e[field]!==false)return false;
- if(policy.antiAlt&&(e.account_conflict!==false||e.device_conflict!==false))return false;
+ if(policy.antiAlt&&(e.account_conflict!==false||e.network_conflict!==false||e.network_observed!==true))return false;
  if(policy.minAccountAge){const born=Number((BigInt(job.discord_id)>>22n)+1420070400000n);if(now-born<7*86400000)return false;}
  return true;
 }
