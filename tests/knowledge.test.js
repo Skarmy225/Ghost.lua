@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 Object.assign(process.env,{DISCORD_TOKEN:'test-token',DISCORD_APP_ID:'111111111111111111',DISCORD_GUILD_ID:'222222222222222222'});
 const {stripHtml,parseDataLiteral,searchKnowledge,rebuildKnowledge,knowledgeStatus}=await import('../src/knowledge.js');
 const {config}=await import('../src/config.js');
-const {getWebsiteCatalog,parseWebsiteCatalog}=await import('../src/knowledge.js');
+const {getWebsiteCatalog,parseWebsiteCatalog,COMMERCE_FEED}=await import('../src/knowledge.js');
 const pricing=price=>`<section id="pricing"><article><h3 class="plan__name">Pro</h3><div class="plan__price-row"><span class="plan__price">${price}</span><span class="plan__period">/ 30 days</span></div><ul><li>All updates</li></ul></article></section>`;
 const checkout="window.LITHIUM_KOMERZA = {pro:{productId:'11111111-2222-4333-8444-555555555555'}};";
 test('live catalog reads current plan cards and never infers merchant payment methods from provider support',async()=>{
@@ -15,6 +15,11 @@ test('only fresh strictly shaped merchant payment metadata is accepted; stale an
  let meta={schema:1,updated_at:new Date().toISOString(),payment_methods:['Visa','Mastercard']};const fetchSource=async url=>url.endsWith('support-commerce.json')?JSON.stringify(meta):url.endsWith('komerza-config.js')?checkout:pricing('$10');
  assert.equal((await getWebsiteCatalog({fetchSource})).payment_methods.verified,true);meta.updated_at='2001-01-01';assert.equal((await getWebsiteCatalog({fetchSource})).payment_methods.verified,false);meta.updated_at=new Date().toISOString();meta.payment_methods=['https://evil.test'];assert.equal((await getWebsiteCatalog({fetchSource})).payment_methods.verified,false);
  assert.equal((await getWebsiteCatalog({fetchSource:async()=>{throw new Error();}})).available,false);
+});
+test('deployed Supabase commerce feed takes priority and stays labelled as manual, without sending credentials',async()=>{
+ const original=globalThis.fetch,requests=[];
+ globalThis.fetch=async(url,options)=>{requests.push({url,options});if(url===COMMERCE_FEED)return Response.json({schema:1,updated_at:new Date().toISOString(),payment_methods:['Credit/debit card','PayPal'],source:'manual'});return new Response(url.endsWith('komerza-config.js')?checkout:pricing('$10'));};
+ try{const result=await getWebsiteCatalog();assert.deepEqual(result.payment_methods.methods,['Credit/debit card','PayPal']);assert.equal(result.payment_methods.source,COMMERCE_FEED);assert.match(result.payment_methods.message,/manual list/);const request=requests.find(r=>r.url===COMMERCE_FEED);assert.equal(request.options.redirect,'error');assert.equal(request.options.headers,undefined);assert.ok(!requests.some(r=>r.url.endsWith('support-commerce.json')));}finally{globalThis.fetch=original;}
 });
 test('status data parser accepts static literals and never executes JS',()=>{
  const result=parseDataLiteral("/* published */ window.LITHIUM_STATUS = {state:'working',note:'it\\'s fine',items:[1,true,null,],};",'LITHIUM_STATUS');

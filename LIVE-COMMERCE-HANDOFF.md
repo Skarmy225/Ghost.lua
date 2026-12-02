@@ -1,5 +1,7 @@
 # Small website follow-up: live merchant payment methods
 
+Current integration (2026-12-02): the bot now reads the deployed public Supabase function `https://osavauxqnqfecpxahwgp.supabase.co/functions/v1/support-commerce` first, with the static site file below as a fallback. The deployed feed reports `source: manual` and Credit/debit card + PayPal. This is a merchant-confirmed list, not proof of an automatic Komerza API integration or a fresh processor check. Do not treat a newly generated timestamp as evidence that the underlying list was revalidated. Bot lookup does not send any private credential to this public feed.
+
 For Claude working on the existing Lithium website/backend: the bot now fetches live public pricing cards from `https://lithium-exec.com/` and checkout configuration from `/komerza-config.js`. It reads Free/Starter/Pro/Lifetime cards instead of relying on its 6-hour knowledge index. Do not duplicate these prices in the bot.
 
 The public pages do NOT expose merchant-enabled payment methods. The generic Komerza feature list does not prove which methods this store has enabled. Automated access to the checkout was blocked by the provider's security check; do not bypass it. Do not invent merchant-specific PayPal/card support.

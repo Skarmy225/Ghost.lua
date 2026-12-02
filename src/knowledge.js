@@ -60,6 +60,12 @@ export function parseDataLiteral(source,name){
  const result=value();if(!/^\s*;?\s*$/.test(clean.slice(at)))throw new Error('Trailing executable code');return result;
 }
 let statusCache;
+export const COMMERCE_FEED='https://osavauxqnqfecpxahwgp.supabase.co/functions/v1/support-commerce';
+async function fetchCatalogSource(url,signal){
+ if(url!==COMMERCE_FEED)return fetchText(url,signal);
+ const response=await fetch(COMMERCE_FEED,{redirect:'error',signal:signal?AbortSignal.any([signal,AbortSignal.timeout(8000)]):AbortSignal.timeout(8000)});
+ if(!response.ok)throw new Error('Public commerce feed unavailable');return (await readBounded(response,16000)).toString('utf8');
+}
 export async function getServiceStatus({signal}={}){
  if(statusCache&&Date.now()-statusCache.at<30000)return statusCache.value;
  try{const status=parseDataLiteral(await fetchText('https://lithium-exec.com/status-data.js',signal),'LITHIUM_STATUS');const changes=parseDataLiteral(await fetchText('https://lithium-exec.com/changelog-data.js',signal),'LITHIUM_CHANGELOG');
@@ -81,12 +87,14 @@ export function parseWebsiteCatalog(html,checkoutSource=''){
  let checkoutConfigured=false;try{const products=parseDataLiteral(checkoutSource,'LITHIUM_KOMERZA');checkoutConfigured=['starter','pro','lifetime'].some(k=>typeof products[k]?.productId==='string'&&/^[a-f0-9-]{36}$/i.test(products[k].productId));}catch{}
  return {plans,pricing_url:'https://lithium-exec.com/#pricing',direct_sales:checkoutConfigured,checkout:checkoutConfigured?'Choose a plan on the website, sign in, then use Pay on the dashboard to open the embedded checkout.':'Checkout configuration not confirmed.',payment_methods:{verified:false,methods:[],message:'The public pricing/config pages do not disclose the merchant-enabled payment methods. Do not infer PayPal/card support from general Komerza capabilities. Use live merchant payment metadata if supplied; otherwise explain this specific limitation and exact checkout steps.'}};
 }
-export async function getWebsiteCatalog({signal,fetchSource=fetchText}={}){
+export async function getWebsiteCatalog({signal,fetchSource=fetchCatalogSource}={}){
  try{
   const [html,checkout]=await Promise.all([fetchSource('https://lithium-exec.com/',signal),fetchSource('https://lithium-exec.com/komerza-config.js',signal).catch(()=>'')]);
   const result=parseWebsiteCatalog(html,checkout);
-  // Optional public, merchant-maintained metadata. Never fetch arbitrary provider/account URLs.
-  try{const meta=JSON.parse(await fetchSource('https://lithium-exec.com/support-commerce.json',signal));const updated=Date.parse(meta.updated_at);if(meta.schema===1&&Number.isFinite(updated)&&updated<=Date.now()+60000&&updated>Date.now()-86400000&&Array.isArray(meta.payment_methods)&&meta.payment_methods.length<=20&&meta.payment_methods.every(x=>typeof x==='string'&&/^[\p{L}\p{N} ()+.,/-]{1,60}$/u.test(x))&&meta.payment_methods.length){result.payment_methods={verified:true,methods:meta.payment_methods,updated_at:meta.updated_at,source:'https://lithium-exec.com/support-commerce.json',message:'Merchant-published enabled methods; final availability may vary by country/order.'};}}catch{signal?.throwIfAborted();}
+  // Only pinned public feeds; no credentials, arbitrary URLs or guessed processor APIs.
+  for(const url of [COMMERCE_FEED,'https://lithium-exec.com/support-commerce.json']){
+   try{const meta=JSON.parse(await fetchSource(url,signal));const updated=Date.parse(meta.updated_at);if(meta.schema===1&&Number.isFinite(updated)&&updated<=Date.now()+60000&&updated>Date.now()-86400000&&Array.isArray(meta.payment_methods)&&meta.payment_methods.length<=20&&meta.payment_methods.every(x=>typeof x==='string'&&/^[\p{L}\p{N} ()+.,/-]{1,60}$/u.test(x))&&meta.payment_methods.length){result.payment_methods={verified:true,methods:meta.payment_methods,updated_at:meta.updated_at,source:url,source_type:meta.source==='komerza'?'komerza':'merchant_published',message:meta.source==='manual'?'Merchant-confirmed manual list; timestamp is feed generation time, not proof of a fresh processor check. Final availability may vary by country/order.':'Merchant-published enabled methods; final availability may vary by country/order.'};break;}}catch{signal?.throwIfAborted();}
+  }
   return {available:true,checked_at:new Date().toISOString(),...result};
  }catch{signal?.throwIfAborted();return {available:false,message:'Live public website pricing could not be read; do not quote remembered prices as current.'};}
 }
