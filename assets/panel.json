@@ -7,11 +7,11 @@
       "accent_color": 14099005,
       "components": [
         { "type": 12, "items": [{ "media": { "url": "attachment://support-banner.png" }, "description": "Lithium Support" }] },
-        { "type": 10, "content": "## 💬 Need help?\nOpen a private ticket. Our AI replies in seconds, and a real person takes over whenever you want." },
+        { "type": 10, "content": "## 💬 Need a hand?\nQuestions, problems or just not sure where to start? Open a private ticket for any help with Lithium - we're here to help." },
         { "type": 14, "divider": true, "spacing": 1 },
-        { "type": 10, "content": "**How it works**\n`1` Pick your problem and describe it\n`2` Send your message or screenshot for AI help\n`3` Press **Request staff** anytime for a human" },
+        { "type": 10, "content": "**How it works**\n`1` Open a ticket and choose what you need help with\n`2` Tell us what you need - screenshots are welcome\n`3` Continue with support until you have what you need" },
         { "type": 14, "divider": true, "spacing": 1 },
-        { "type": 10, "content": "**Tickets are for**\n🔑 Keys, plans & payments\n⚡ Executor crashes or errors\n👤 Account, HWID & Discord role" },
+        { "type": 10, "content": "**We can help with**\n🔑 Keys, plans & payments\n⚡ Downloads, setup, crashes & errors\n👤 Accounts, HWID & Discord roles\n💬 Any other Lithium question, big or small - just ask" },
         {
           "type": 1,
           "components": [

@@ -44,12 +44,6 @@ export function textsOf(components = []) {
 // ---------------------------------------------------------------------------
 export function supportPanel() {
   const panel=JSON.parse(readFileSync(new URL('../assets/panel.json',import.meta.url),'utf8'));
-  if(!config.aiEnabled)for(const component of panel.components[0].components){
-    if(component.type!==10)continue;
-    if(component.content.startsWith('##'))component.content='## 💬 Need help?\nOpen a private ticket to contact our support team.';
-    else if(component.content.startsWith('**How it works**'))component.content='**How it works**\n`1` Pick your problem\n`2` Describe what happened\n`3` Our support team replies in your ticket';
-    else if(component.content.startsWith('-#'))component.content='-# 🔒 Your ticket is visible to you, staff and server administrators.';
-  }
   return panel;
 }
 export const supportPanelFiles=()=>[{name:'support-banner.png',data:readFileSync(new URL('../assets/support-banner.png',import.meta.url))}];

@@ -237,7 +237,7 @@ test('simple issue form creates one private AI ticket without an automatic openi
 test('support panel uses the supplied banner design with Open ticket, Dashboard and Docs',async()=>{
   const {supportPanel,supportPanelFiles,textsOf}=await import('../src/ui.js');const panel=supportPanel();
   assert.ok(!textsOf(panel.components).join(' ').includes('DeepSeek'));assert.ok(!textsOf(panel.components).join(' ').includes('Only you and staff'));
-  const buttons=panel.components[0].components.find(c=>c.type===1).components;assert.deepEqual(buttons.map(b=>b.label),['Open ticket','Dashboard','Docs']);assert.equal(buttons[0].custom_id,'support:open');assert.equal(panel.components[0].components[0].items[0].media.url,'attachment://support-banner.png');assert.ok(supportPanelFiles()[0].data.length>200000);assert.match(textsOf(panel.components).join(' '),/Request staff/);
+  const buttons=panel.components[0].components.find(c=>c.type===1).components;assert.deepEqual(buttons.map(b=>b.label),['Open ticket','Dashboard','Docs']);assert.equal(buttons[0].custom_id,'support:open');assert.equal(panel.components[0].components[0].items[0].media.url,'attachment://support-banner.png');assert.ok(supportPanelFiles()[0].data.length>200000);assert.match(textsOf(panel.components).join(' '),/Any other Lithium question/);assert.doesNotMatch(textsOf(panel.components).join(' '),/\bAI\b|answers in seconds|for a human/i);
 });
 
 test('notes refresh per answer; provider error content is not returned; redirect following is disabled',async()=>{
