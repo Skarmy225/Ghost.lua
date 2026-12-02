@@ -1,0 +1,57 @@
+Ticket: 5788227f314d0212
+Owner: BussinesMan K (@sixtwix.)
+Closed by: C. Me comming (@skelet0narmy)
+Oldest messages first. Uploaded files are saved in the private archive and available in the transcript view.
+
+[2026-12-02T10:28:26.786000+00:00] @Lithium#3533
+## Support ticket
+Opened by <@805839629315604550> <t:1796207306:R>
+Issue: App or launch problem
+well i have issue its not injectiong into game
+
+[2026-12-02T10:28:37.854000+00:00] @Lithium#3533
+Your account shows no active plan, so Lithium can't inject. Redeem your key at https://lithium-exec.com/dashboard under **Plan**.
+
+Does the dashboard show an active plan after redeeming?
+Dashboard · Lithium
+
+[2026-12-02T10:31:30.973000+00:00] BussinesMan K (@sixtwix.)
+how do i buy it ?
+
+[2026-12-02T10:31:38.500000+00:00] @Lithium#3533
+1. Open https://lithium-exec.com/#pricing
+2. Pick **Starter**, **Pro** or **Lifetime**.
+3. Sign in with Discord and check out.
+4. Your key arrives in your Discord DMs.
+
+Which plan do you want?
+Lithium · Lua executor for Windows
+Lua executor for Windows. 100% sUNC: all 86 checks pass. Free 24-hour keys, or plans from $5.
+
+[2026-12-02T10:32:51.593000+00:00] BussinesMan K (@sixtwix.)
+is there any free way to it so i can test it befor i buy it
+
+[2026-12-02T10:34:38.712000+00:00] .˚❆ .˚Regu.˚❆ .˚ (@regu0345)
+Ai doesn't give a shit 😭
+
+[2026-12-02T10:35:40.303000+00:00] C. Me comming (@skelet0narmy)
+ai automaticly sent devs
+
+[2026-12-02T10:35:47.516000+00:00] C. Me comming (@skelet0narmy)
+he dont want to do that shit
+
+[2026-12-02T10:35:50.328000+00:00] C. Me comming (@skelet0narmy)
+btw
+
+[2026-12-02T10:35:53.200000+00:00] C. Me comming (@skelet0narmy)
+<@1514737775801532643>
+
+[2026-12-02T10:35:57.234000+00:00] C. Me comming (@skelet0narmy)
+can u test the bot
+
+[2026-12-02T10:36:48.278000+00:00] C. Me comming (@skelet0narmy)
+oh wait a sec
+
+[2026-12-02T10:37:38.911000+00:00] C. Me comming (@skelet0narmy)
+open ticket in support
+
