@@ -1,0 +1,35 @@
+Ticket: 7e072f7ec39187fb
+Owner: BussinesMan K (@sixtwix.)
+Closed by: C. Me comming (@skelet0narmy)
+Oldest messages first. Uploaded files are saved in the private archive and available in the transcript view.
+
+[2026-12-02T15:21:48.681000+00:00] @Lithium#3533
+## Support ticket
+Opened by <@805839629315604550> <t:1796224907:R>
+Issue: App or launch problem
+s
+
+[2026-12-02T15:21:56.547000+00:00] @Lithium#3533
+What happens when you open Lithium — error message, crash, or nothing at all?
+
+[2026-12-02T15:22:06.820000+00:00] BussinesMan K (@sixtwix.)
+<:emoticon:1538639076616577065>
+
+[2026-12-02T15:22:14.145000+00:00] @Lithium#3533
+Does Lithium show an error, crash, or not open at all?
+
+[2026-12-02T15:23:51.222000+00:00] BussinesMan K (@sixtwix.)
+😀󠅘󠅕󠅜󠅜󠅟
+
+[2026-12-02T15:23:58.529000+00:00] @Lithium#3533
+What Lithium problem do you need help with?
+
+[2026-12-02T15:24:35.558000+00:00] BussinesMan K (@sixtwix.)
+😀󠅙󠄐󠅘󠅑󠅦
+
+[2026-12-02T15:24:42.963000+00:00] @Lithium#3533
+Describe the Lithium issue in words: error text, crash, or won't open.
+
+[2026-12-02T15:25:29.547000+00:00] BussinesMan K (@sixtwix.)
+😀󠅞󠅑󠅝󠅕󠄐
+
