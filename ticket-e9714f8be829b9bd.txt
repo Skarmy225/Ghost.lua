@@ -1,0 +1,26 @@
+Ticket: e9714f8be829b9bd
+Owner: C. Me comming (@skelet0narmy)
+Closed by: C. Me comming (@skelet0narmy)
+Oldest messages first. Uploaded files are saved in the private archive and available in the transcript view.
+
+[2026-12-02T13:51:58.867000+00:00] @Lithium#3533
+## Support ticket
+Opened by <@863853067460018186> <t:1796219518:R>
+Issue: Other
+hello
+
+[2026-12-02T13:52:06.577000+00:00] @Lithium#3533
+What Lithium problem do you need help with?
+
+[2026-12-02T13:52:21.713000+00:00] C. Me comming (@skelet0narmy)
+who is rak.dll?
+
+[2026-12-02T13:52:29.166000+00:00] @Lithium#3533
+Is `rak.dll` a file you saw in your Lithium folder or an antivirus warning?
+
+[2026-12-02T13:52:47.616000+00:00] C. Me comming (@skelet0narmy)
+its a usser in this discord server
+
+[2026-12-02T13:52:55.040000+00:00] @Lithium#3533
+I can't share details about other members. What Lithium issue can I help with?
+
