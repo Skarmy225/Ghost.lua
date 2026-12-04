@@ -58,7 +58,8 @@ export async function archiveTranscript(rest,channel,owner,actor,metadata={},pub
   if(Buffer.byteLength(JSON.stringify(snapshot))>64_000_000)throw new Error('Replay archive exceeds 64 MB; ticket retained');
   if(!snapshot.review.violation)snapshot.review.violation=await evaluateTranscriptReview(snapshot);
   const url=await publish(ticketId,content,snapshot,[...assets.values()]);
-  if(!/^https:\/\/github\.com\/Skarmy225\/Ghost\.lua\/blob\/lithium-transcripts\/ticket-[a-f0-9]{16}\.txt$/.test(url))throw new Error('Invalid archive link');
+  const archiveLink=process.env.ARCHIVE_BACKEND==='supabase'?/^https:\/\/osavauxqnqfecpxahwgp\.supabase\.co\/storage\/v1\/object\/authenticated\/lithium-transcripts\/ticket-[a-f0-9]{16}\.txt$/:/^https:\/\/github\.com\/Skarmy225\/Ghost\.lua\/blob\/lithium-transcripts\/ticket-[a-f0-9]{16}\.txt$/;
+  if(!archiveLink.test(url))throw new Error('Invalid archive link');
   store.data.transcriptLogs??={};const refs=store.data.transcriptLogs[ticketId]||[];
   let logged=false;
   for(const ref of refs)try{await rest.patch(Routes.channelMessage(ref.channel,ref.message),{body:transcriptLog(ticketId,ownerName,actorName)});logged=true;}catch(e){if(e.status!==404)throw e;}

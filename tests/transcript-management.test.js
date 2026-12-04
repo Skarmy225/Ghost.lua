@@ -81,3 +81,5 @@ test('AI evaluation requires real customer evidence and preserves uncertainty ra
  globalThis.fetch=async()=>new Response('',{status:500});const failed=await evaluateTranscriptReview(snapshot);assert.equal(failed.active,false);assert.equal(failed.status,'unavailable');
  }finally{config.aiKey='';globalThis.fetch=old;}
 });
+
+test('staff and administrators cannot initiate transcript deletion',async()=>{reset();await open();for(const member of [{user:{id:other},roles:[config.staffRole]},{user:{id:other},permissions:'8'}]){await run(click('transcript:delete',other,{member}));assert.equal(store.data.transcriptViews[view].deleteConfirmation,undefined);}assert.ok(!events.includes('archive-delete'));});

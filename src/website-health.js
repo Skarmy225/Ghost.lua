@@ -1,4 +1,5 @@
-const endpoint = 'https://osavauxqnqfecpxahwgp.supabase.co/functions/v1/website-health';
+import {readBounded} from './security.js';
+const endpoint = 'https://osavauxqnqfecpxahwgp.supabase.co/functions/v1/site-status';
 const statuses = new Map([
  ['operational',{color:'green',label:'Operational'}],
  ['degraded',{color:'yellow',label:'Limited service'}],
@@ -31,7 +32,9 @@ export function decodeHealth(body) {
 export async function fetchHealth(fetcher=fetch) {
  const response=await fetcher(endpoint,{redirect:'error',signal:AbortSignal.timeout(6000),headers:{accept:'application/json'}});
  if(!response.ok)throw new Error('Website service status request failed.');
- return decodeHealth(await response.json());
+ const body=JSON.parse((await readBounded(response,8000)).toString('utf8'));
+ const availability={working:'operational',updating:'degraded',down:'unavailable'}[body?.state];
+ return decodeHealth({scope:'website-services',availability});
 }
 export function renderHealthChannel(entry,status) {
  const name=entry.template.replace(slots,slot=>[...slot].map(digit=>digit==='0'?entry.healthEmojis[status.color]:status.label).join(''));

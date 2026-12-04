@@ -165,6 +165,7 @@ async function handleViewControls(rest,i,r,id,actor,load,services){
  if(!reportForm&&!names.includes(action)&&!action.startsWith('transcript:delete-yes:'))return false;
  if(!reportForm&&i.message?.id!==r.headerId){await reply(rest,i,'Use the controls in this transcript’s opening panel.');return true;}
  if(action!=='transcript:report'&&!reportForm&&!staff(i.member)){await reply(rest,i,'Invited viewers have read-only access. Only staff can manage transcripts.');return true;}
+ if(action.startsWith('transcript:delete')&&!isOwner(actor)){await reply(rest,i,'Only the bot owner can delete transcripts.');return true;}
  if(opening.has(r.actor)||r.status!=='ready'||actions.has(r.ticketId)){await reply(rest,i,'This transcript is busy. Please try again in a moment.');return true;}
  if(action==='transcript:report'){
   for(const [n,s]of reports)if(s.expires<Date.now()||s.actor===actor&&s.channel===id)reports.delete(n);

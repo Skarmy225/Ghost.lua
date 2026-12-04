@@ -1,10 +1,11 @@
 import { config } from './config.js';
+import {stateBackend} from './state-backend.js';
 import { EncryptedStore } from './store.js';
 import { initializeProfiles } from './ai-profiles.js';
 import { API_BASES, boundedInt, httpsOrigin, snowflake } from './security.js';
 import {reserveSupportReply} from './support-storage.js';
 
-export const store = new EncryptedStore(config.dataDir, process.env.CONFIG_MASTER_KEY, `${config.appId}:${config.guildId}`);
+export const store = new EncryptedStore(config.dataDir, process.env.CONFIG_MASTER_KEY, `${config.appId}:${config.guildId}`, process.env.DURABLE_STATE==='true'?stateBackend(config.supabaseServiceKey,`${config.appId}:${config.guildId}`):null);
 export const isOwner = (id) => config.ownerIds.includes(id);
 const rules = {
   adminChannel: v => {if(!snowflake(v))throw new Error('Invalid admin channel');return v;},

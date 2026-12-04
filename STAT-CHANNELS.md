@@ -7,3 +7,5 @@ Member totals are approximate. Accurate per-role, people and bot counts require 
 Settings are stored with the bot's encrypted state. The bot needs to manage the selected channel and its permission overwrites. Refresh runs each minute and spaces renames for a channel by at least six minutes. Test with both verified and unverified non-admin accounts before selecting any production display.
 
 In the Functions panel, select up to 25 roles when using Members with a role. Anyone with at least one selected role is counted once. Existing single-role counters still work, and /statchannel setup accepts a single role.
+
+The status display now mirrors the website?s live `/functions/v1/site-status` feed: working ? Operational, updating ? Limited service, down ? Unavailable. Notes are not copied into channel names.

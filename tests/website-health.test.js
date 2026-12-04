@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {decodeHealth,fetchHealth,isHealthEmoji,normalizeHealthEmoji,renderHealthChannel,validateHealthTemplate} from '../src/website-health.js';
-test('uses only the separately scoped website availability source',async()=>{
+test('mirrors the same live status endpoint used by the website',async()=>{
  const status=await fetchHealth(async(url,opts)=>{
-  assert.match(url,/\/website-health$/);
+  assert.match(url,/\/site-status$/);
   assert.equal(opts.redirect,'error');
-  return {ok:true,json:async()=>({scope:'website-services',availability:'degraded',note:'not copied'})};
+  return Response.json({state:'updating',note:'not copied'});
  });
  assert.deepEqual(status,{color:'yellow',label:'Limited service'});
  assert.throws(()=>decodeHealth({state:'working'}));

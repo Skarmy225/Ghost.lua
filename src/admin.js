@@ -76,7 +76,7 @@ export function adminPanel(page='home',notice=''){
   buttons=[btn('View / select','keys:view',1),btn('Add','keys:add',3),btn('Edit','keys:edit',1),btn('Delete','keys:delete',4),go('Back','support')];
  }else{
   title='Bot / Maintenance';description='Status, action history, encrypted recovery backup and ticket recovery.';
-  fields=[{name:'Archive',value:`${archiveRepo}\nBranch: ${archiveBranch}`},{name:'Runtime',value:`Open tickets: ${Object.keys(store.data.tickets).length}\nAI: ${config.activeAiName||'No key'}`}];
+  fields=[{name:'Archive',value:process.env.ARCHIVE_BACKEND==='supabase'?'Private Supabase storage':`${archiveRepo}\nBranch: ${archiveBranch}`},{name:'Runtime',value:`Open tickets: ${Object.keys(store.data.tickets).length}\nAI: ${config.activeAiName||'No key'}`}];
   buttons=[btn('Recent changes','audit'),btn('Download backup','backup',1),btn('Recover this ticket','recover',4),go('Back','bot')];
  }
  if(notice)fields.push({name:'Result',value:notice.slice(0,1000)});

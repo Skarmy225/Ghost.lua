@@ -6,6 +6,10 @@ import {join} from 'node:path';
 import {config} from './config.js';
 import {evaluateTranscriptReview} from './transcript-review.js';
 import {createHash} from 'node:crypto';
+import {createSupabaseArchive} from './supabase-archive.js';
+const useSupabaseArchive=()=>process.env.ARCHIVE_BACKEND==='supabase';
+let objectArchive;
+function storageArchive(){return objectArchive??=createSupabaseArchive({key:()=>config.supabaseServiceKey,guildId:config.guildId,evaluate:evaluateTranscriptReview,legacy:legacySnapshot});}
 export const archiveRepo='Skarmy225/Ghost.lua',archiveBranch='lithium-transcripts';
 const exec=promisify(execFile);
 let queue=Promise.resolve();
@@ -19,6 +23,7 @@ export function deleteAllTranscripts(){
  const task=queue.then(()=>purgeArchive());queue=task.catch(()=>{});return task;
 }
 async function purgeArchive(ticketId){
+ if(useSupabaseArchive()){const count=await storageArchive().purge(ticketId);archiveVersion++;return count;}
  const folder=await mkdtemp(join(tmpdir(),'lithium-purge-'));
  try{
   const check=await fetch(`https://api.github.com/repos/${archiveRepo}`,{headers:{'User-Agent':'Lithium-Archive'},signal:AbortSignal.timeout(15000),redirect:'error'});
@@ -44,6 +49,7 @@ export function publishTranscript(ticketId,content,snapshot,assets=[]){
   const task=queue.then(()=>publish(ticketId,content,snapshot,assets));queue=task.catch(()=>{});return task;
 }
 async function publish(ticketId,content,snapshot,assets){
+  if(useSupabaseArchive())return storageArchive().publish(ticketId,content,snapshot,assets);
   const folder=await mkdtemp(join(tmpdir(),'lithium-archive-'));
   try{
     // Fail closed if this private repository is ever made public.
@@ -84,6 +90,7 @@ export function loadTranscriptText(ticketId){
  const work=queue.then(()=>readArchive(ticketId,true));queue=work.catch(()=>{});return work;
 }
 async function readArchive(ticketId,textOnly=false){
+ if(useSupabaseArchive())return storageArchive().read(ticketId,textOnly);
  const folder=await mkdtemp(join(tmpdir(),'lithium-read-'));
  try{
   const key=await readFile('/run/lithium/github-archive-key','utf8');await writeFile(join(folder,'key'),key,{mode:0o600});
@@ -126,6 +133,7 @@ export function loadTranscriptAssets(ticketId,hashes){
  const work=queue.then(()=>archiveFiles(ticketId,[...new Set(hashes)]));queue=work.catch(()=>{});return work;
 }
 async function archiveFiles(ticketId,hashes,edit){
+ if(useSupabaseArchive())return storageArchive().files(ticketId,hashes,edit);
  const folder=await mkdtemp(join(tmpdir(),'lithium-files-'));
  try{
   if(edit){const check=await fetch(`https://api.github.com/repos/${archiveRepo}`,{headers:{'User-Agent':'Lithium-Archive'},signal:AbortSignal.timeout(15000),redirect:'error'});if(check.status!==404)throw new Error('Private archive required');}
