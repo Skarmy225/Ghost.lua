@@ -1,16 +1,17 @@
+import {fetchHealth,isHealthEmoji,renderHealthChannel,validateHealthTemplate} from './website-health.js';
 import {adminCard} from './admin-layout.js';
 import { ChannelType, PermissionFlagsBits as P, Routes } from '@discordjs/core';
 import { config } from './config.js';
 import { store, isOwner } from './settings.js';
 import { safeLog } from './security.js';
 
-const names={members:'Members (approximate)',role:'Members with a role',people:'People (no bots)',bots:'Bots',boosts:'Server boosts',roles:'Server roles'};
+const names={members:'Members (approximate)',role:'Members with a role',people:'People (no bots)',bots:'Bots',boosts:'Server boosts',roles:'Server roles',health:'Website service status'};
 const maxCountedRoles=25;
 const needsMembers=new Set(['role','people','bots']);
 const str=(name,description,max_length,required=false)=>({type:3,name,description,max_length,required});
 const voice={type:7,name:'channel',description:'Existing empty voice channel',channel_types:[ChannelType.GuildVoice],required:true};
 export const statChannelCommand={name:'statchannel',description:'Manage display-only voice channels',type:1,contexts:[0],default_member_permissions:'0',options:[
- {type:1,name:'setup',description:'Replace channel overwrites with verified-only display access',options:[voice,{type:3,name:'metric',description:'What to track',required:true,choices:Object.entries(names).map(([value,name])=>({name,value}))},str('template','One line; use 0 for the value, e.g. Verified | (0)',85,true),{type:8,name:'role',description:'Role to count for Members with a role'}]},
+ {type:1,name:'setup',description:'Replace channel overwrites with verified-only display access',options:[voice,{type:3,name:'metric',description:'What to track',required:true,choices:Object.entries(names).filter(([metric])=>metric!=='health').map(([value,name])=>({name,value}))},str('template','One line; use 0 for the value, e.g. Verified | (0)',85,true),{type:8,name:'role',description:'Role to count for Members with a role'}]},
  {type:1,name:'list',description:'List configured stat channels'},
  {type:1,name:'stop',description:'Stop updates without changing the channel or its permissions',options:[voice]}
 ]};
@@ -85,12 +86,13 @@ export function startStatChannels(rest){
  if(timer)return;
  timer=setInterval(()=>{if(active)return;active=true;void next(async()=>{
   const read=statReaders(rest,config.guildId);
+  let health;
   for(const entry of store.data.statChannels??[]){
    if((cooldown.get(entry.channelId)??0)>Date.now())continue;
    try{
     const ch=await rest.get(Routes.channel(entry.channelId));
     if(ch?.guild_id!==config.guildId||ch.type!==ChannelType.GuildVoice)continue;
-    const name=statName(entry,await metricValue(entry,read));
+    const name=entry.metric==='health'?renderHealthChannel(entry,await (health??=fetchHealth())):statName(entry,await metricValue(entry,read));
     if(name!==ch.name){await rest.patch(Routes.channel(ch.id),{body:{name},reason:'Refresh stat display'});cooldown.set(ch.id,Date.now()+360000);}
    }catch(e){safeLog('[stat-channel-refresh]',e);}
   }
@@ -106,16 +108,20 @@ export async function handleStatChannel(rest,i){
  if(!isOwner(i.member?.user?.id)){await rest.post(callback,{body:{type:4,data:{...message('Only bot owners can manage stat channels.'),flags:64}}});return true;}
  if(ui&&i.type===3){
   const action=i.data.custom_id.split(':')[1];
-  if(action==='setup'&&!store.data.statChannelViewer){await rest.post(callback,{body:{type:4,data:{...message('Save the Verified Role in Stat channels before setting up a display.'),flags:64}}});return true;}
+  if(['setup','setup-v2'].includes(action)&&!store.data.statChannelViewer){await rest.post(callback,{body:{type:4,data:{...message('Save the Verified Role in Stat channels before setting up a display.'),flags:64}}});return true;}
   if(['setup','setup-v2','stop','viewer'].includes(action))await rest.post(callback,{body:{type:9,data:statModal(action)}});
   else await rest.post(callback,{body:{type:4,data:{...message('Open Stat channels again to continue.'),flags:64}}});
   return true;
  }
  if(ui&&i.data.custom_id==='statsui:submit:setup-v2'){
-  await rest.post(callback,{body:{type:4,data:{...message('Preview only. Nothing was saved or changed.'),flags:64}}});
-  return true;
- }
- if(ui){
+  const fields=Object.fromEntries((i.data.components??[]).map(row=>{const c=row.component??row.components?.[0];return [c?.custom_id,c];}));
+  const channel=fields.channel?.values?.[0], template=validateHealthTemplate(fields.template?.value);
+  const healthEmojis=Object.fromEntries(['green','yellow','red'].map(color=>[color,String(fields[color]?.value??'').trim()]));
+  if(!channel||!template||!Object.values(healthEmojis).every(isHealthEmoji)){
+   await rest.post(callback,{body:{type:4,data:{...message('Choose a voice channel, use standalone 0 and 1 once each, and enter one Unicode emoji per color.'),flags:64}}});return true;
+  }
+  i={...i,data:{options:[{name:'setup',options:Object.entries({channel,template,metric:'health',healthEmojis}).map(([name,value])=>({name,value}))}]}};
+ }else if(ui){
   const action=i.data.custom_id.split(':')[2], options=statModalOptions(i.data);
   if(!['setup','stop','viewer'].includes(action)||!options){await rest.post(callback,{body:{type:4,data:{...message('Use one line (up to 85 characters) with exactly one standalone 0 for the value.'),flags:64}}});return true;}
   i={...i,data:{options:[{name:action,options}]}};
@@ -142,10 +148,12 @@ export async function handleStatChannel(rest,i){
   }
   if(sub?.name==='stop'){store.data.statChannels=entries.filter(e=>e.channelId!==opts.channel);try{await store.save();}catch(e){store.data.statChannels=entries;throw e;}await reply('Updates stopped. Name and permissions were not changed.');return;}
   const viewer=store.data.statChannelViewer??opts.verified; // Legacy interactions may still include a role.
-  const template=opts.template===undefined?null:validStatTemplate(opts.template);
+  const template=opts.metric==='health'?validateHealthTemplate(opts.template):opts.template===undefined?null:validStatTemplate(opts.template);
   if(opts.template!==undefined&&!template){await reply('Use one line with exactly one standalone 0 for the value, for example: Verified | (0).');return;}
   if(sub?.name!=='setup'||!opts.channel||!Object.hasOwn(names,opts.metric)||(!template&&!clean(opts.label))){await reply('Choose a voice channel, metric and name template.');return;}
   if(!viewer||viewer===config.guildId){await reply('Save the Verified Role in Stat channels first.');return;}
+  if(opts.metric==='health'&&(!ui||!opts.healthEmojis)){await reply('Open Setup V2 to configure website service status.');return;}
+  if(opts.metric==='health'&&entries.some(e=>e.channelId===opts.channel&&e.metric!=='health')){await reply('This channel already tracks another metric. Choose a different channel or stop its current tracking first.');return;}
   const countedRoles=opts.metric==='role'?[...new Set(Array.isArray(opts.roles)?opts.roles:(opts.role?[opts.role]:[]))]:[];
   if(opts.metric==='role'&&(!countedRoles.length||countedRoles.length>maxCountedRoles||countedRoles.includes(config.guildId))){await reply('Choose 1 to 25 roles to count, excluding @everyone. The saved Verified Role only controls visibility.');return;}
   if(!entries.some(e=>e.channelId===opts.channel)&&entries.length>=12){await reply('There can be at most 12 stat channels.');return;}
@@ -154,10 +162,10 @@ export async function handleStatChannel(rest,i){
   if(!channelRoles.some(r=>r.id===viewer)){await reply('The saved Verified Role was deleted. Choose a new one in Stat channels.');return;}
   if(countedRoles.some(id=>!channelRoles.some(r=>r.id===id))){await reply('One of the selected roles no longer exists.');return;}
   if(ch?.guild_id!==config.guildId||ch.type!==ChannelType.GuildVoice||!voicesKnown||[...voices.values()].includes(ch.id)){await reply('Select an empty voice channel in this server once the bot has loaded the voice state.');return;}
-  const entry={channelId:ch.id,viewer,metric:opts.metric,roleIds:countedRoles,...(template?{template}:{}),label:clean(opts.label),divider:clean(opts.divider)||'│',before:clean(opts.before),after:clean(opts.after)};
+  const entry={channelId:ch.id,viewer,metric:opts.metric,...(opts.healthEmojis?{healthEmojis:opts.healthEmojis}:{}),roleIds:countedRoles,...(template?{template}:{}),label:clean(opts.label),divider:clean(opts.divider)||'│',before:clean(opts.before),after:clean(opts.after)};
   let value;
-  try{value=await metricValue(entry,read);}catch(e){if(needsMembers.has(entry.metric)&&[401,403].includes(e.status)){await reply('Discord denied member-list access. Enable Server Members Intent on this bot in the Discord Developer Portal.');return;}throw e;}
-  const name=statName(entry,value);
+  try{value=entry.metric==='health'?await fetchHealth():await metricValue(entry,read);}catch(e){if(entry.metric==='health'){await reply('Website service status is not set or not reachable. No channel settings were changed.');return;}if(needsMembers.has(entry.metric)&&[401,403].includes(e.status)){await reply('Discord denied member-list access. Enable Server Members Intent on this bot in the Discord Developer Portal.');return;}throw e;}
+  const name=entry.metric==='health'?renderHealthChannel(entry,value):statName(entry,value);
   await store.save();
   if([...voices.values()].includes(ch.id)){await reply('Someone joined the channel during setup. Try again once it is empty.');return;}
   const changed=name!==ch.name;
@@ -185,17 +193,17 @@ export function statAdminPanel(notice=''){
  return adminCard({title:'Functions / Stat channels',description:['Display server statistics in existing verified-only voice channels.',store.data.statChannelViewer?'**Verified Role:** <@&'+store.data.statChannelViewer+'>':'**Verified Role:** not set. Save it before configuring a display.',summary||'No stat channels are configured.',notice].filter(Boolean).join('\n\n'),components:[{type:1,components:[statButton('Setup','statsui:setup',1),statButton('Setup V2','statsui:setup-v2'),statButton('Verified Role','statsui:viewer',3),statButton('Stop tracking','statsui:stop'),statButton('Back','admin:page:functions')]}]});
 }
 export function statModal(action){
- if(action==='setup-v2')return {title:'Setup V2 - Preview',custom_id:'statsui:submit:setup-v2',components:[
-  statLabel('Voice channel',{...statSelect(8,'channel'),channel_types:[ChannelType.GuildVoice]},'Choose a channel. Preview does not change it.'),
-  statLabel('Name template',{type:4,custom_id:'template',style:1,required:true,max_length:85,placeholder:'Status | 0 1'},'0 marks the status slot. 1 is reserved and unused for now.'),
-  ...['Green','Yellow','Red'].map(color=>statLabel(color+' emoji',{type:4,custom_id:color.toLowerCase(),style:1,required:true,max_length:64},'Enter one emoji.'))
+ if(action==='setup-v2')return {title:'Website service status',custom_id:'statsui:submit:setup-v2',components:[
+  statLabel('Voice channel',{...statSelect(8,'channel'),channel_types:[ChannelType.GuildVoice]},'Use an empty voice channel. Its permissions will be replaced.'),
+  statLabel('Name template',{type:4,custom_id:'template',style:1,required:true,max_length:85,placeholder:'Status | 0 1'},'0 is the status emoji. 1 is the website service status text.'),
+  ...['Green','Yellow','Red'].map(color=>statLabel(color+' emoji',{type:4,custom_id:color.toLowerCase(),style:1,required:true,max_length:64},'Enter one Unicode emoji.'))
  ]};
  if(action==='viewer')return {title:'Save Verified Role',custom_id:'statsui:submit:viewer',components:[statLabel('Verified Role',statSelect(6,'verified'),'Who can see newly configured stat channels.')]};
  const channel=statLabel('Voice channel',{...statSelect(8,'channel'),channel_types:[ChannelType.GuildVoice]},action==='setup'?'Use an empty channel; its permissions will be replaced.':'Select a currently tracked display.');
  if(action==='stop')return {title:'Stop stat updates',custom_id:'statsui:submit:stop',components:[channel]};
  return {title:'Setup stat channel',custom_id:'statsui:submit:setup',components:[
   channel,
-  statLabel('Metric',{...statSelect(3,'metric'),options:Object.entries(names).map(([value,label])=>({label,value}))}),
+  statLabel('Metric',{...statSelect(3,'metric'),options:Object.entries(names).filter(([metric])=>metric!=='health').map(([value,label])=>({label,value}))}),
   statLabel('Roles to count',{...statSelect(6,'role',false),max_values:maxCountedRoles},'For Members with a role. A member with multiple selected roles counts once.'),
   statLabel('Name template',{type:4,custom_id:'template',style:1,required:true,min_length:1,max_length:85,placeholder:'Verified │ (0)'},'Enter the whole name. 0 updates to the selected value.')
  ]};

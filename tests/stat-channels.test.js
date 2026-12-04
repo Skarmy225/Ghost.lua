@@ -92,8 +92,8 @@ test('role multiselect passes all selected IDs and counts overlapping members on
  assert.equal(await metricValue({metric:'role',roleId:'a'},read),1);
 });
 
-test('Setup V2 opens a five-field preview and does not change state or channels',async()=>{
- const responses=[];
+test('Setup V2 opens five fields and rejects invalid input without changes',async()=>{
+ const responses=[];store.data.statChannelViewer='333333333333333333';
  const rest={post:async(route,{body})=>responses.push(body),get:async()=>assert.fail('unexpected read'),patch:async()=>assert.fail('unexpected update')};
  const original=store.save;store.save=async()=>assert.fail('unexpected save');
  const base={id:'a',token:'fake',guild_id:config.guildId,member:{user:{id:config.ownerIds[0]}}};
@@ -103,9 +103,34 @@ test('Setup V2 opens a five-field preview and does not change state or channels'
   assert.equal(modal.type,9);
   assert.deepEqual(modal.data.components.map(row=>row.component.custom_id),['channel','template','green','yellow','red']);
   assert.deepEqual(modal.data.components[0].component.channel_types,[2]);
-  assert.match(modal.data.components[1].description,/0 marks.*1 is reserved/);
+  assert.match(modal.data.components[1].description,/0 is the status emoji.*1 is the website/);
   await handleStatChannel(rest,{...base,type:5,data:{custom_id:modal.data.custom_id}});
   assert.equal(responses[1].data.flags,64);
-  assert.match(responses[1].data.content,/Nothing was saved/);
- }finally{store.save=original;}
+  assert.match(responses[1].data.content,/one Unicode emoji/);
+ }finally{store.save=original;delete store.data.statChannelViewer;}
+});
+
+test('website status setup uses the new source and retains existing counters',async()=>{
+ const id='222222222222222222',viewer='333333333333333333',other='444444444444444444',patches=[];
+ const original=store.save,originalFetch=globalThis.fetch;
+ store.data.statChannelViewer=viewer;
+ store.data.statChannels=[{channelId:other,metric:'role'}];
+ store.save=async()=>{};
+ globalThis.fetch=async url=>{
+  assert.match(url,/\/website-health$/);
+  return {ok:true,json:async()=>({scope:'website-services',availability:'degraded',note:'Private note not copied'})};
+ };
+ try{
+  seedStatVoices({id:config.guildId,voice_states:[]});
+  const rest={post:async()=>{},get:async route=>route.endsWith('/roles')?[{id:viewer}]:{id,guild_id:config.guildId,type:2,name:'before'},patch:async(route,req)=>patches.push([route,req.body])};
+  const data={custom_id:'statsui:submit:setup-v2',components:[
+   {component:{custom_id:'channel',values:[id]}},
+   ...Object.entries({template:'Website | 0 1',green:String.fromCodePoint(0x1f7e2),yellow:String.fromCodePoint(0x1f7e1),red:String.fromCodePoint(0x1f534)})
+     .map(([custom_id,value])=>({component:{custom_id,value}}))
+  ]};
+  assert(await handleStatChannel(rest,{id:'a',token:'fake',type:5,guild_id:config.guildId,member:{user:{id:config.ownerIds[0]}},data}));
+  assert.equal(patches[0][1].name,'Website | '+String.fromCodePoint(0x1f7e1)+' Limited service');
+  assert.equal(patches[0][1].permission_overwrites.length,3);
+  assert.deepEqual(store.data.statChannels.map(x=>x.metric),['role','health']);
+ }finally{store.save=original;globalThis.fetch=originalFetch;delete store.data.statChannels;delete store.data.statChannelViewer;}
 });
