@@ -1,4 +1,4 @@
-import {fetchHealth,isHealthEmoji,renderHealthChannel,validateHealthTemplate} from './website-health.js';
+import {fetchHealth,healthEmojiDefaults,normalizeHealthEmoji,renderHealthChannel,validateHealthTemplate} from './website-health.js';
 import {adminCard} from './admin-layout.js';
 import { ChannelType, PermissionFlagsBits as P, Routes } from '@discordjs/core';
 import { config } from './config.js';
@@ -116,10 +116,11 @@ export async function handleStatChannel(rest,i){
  if(ui&&i.data.custom_id==='statsui:submit:setup-v2'){
   const fields=Object.fromEntries((i.data.components??[]).map(row=>{const c=row.component??row.components?.[0];return [c?.custom_id,c];}));
   const channel=fields.channel?.values?.[0], template=validateHealthTemplate(fields.template?.value);
-  const healthEmojis=Object.fromEntries(['green','yellow','red'].map(color=>[color,String(fields[color]?.value??'').trim()]));
-  if(!channel||!template||!Object.values(healthEmojis).every(isHealthEmoji)){
-   await rest.post(callback,{body:{type:4,data:{...message('Choose a voice channel, use standalone 0 and 1 once each, and enter one Unicode emoji per color.'),flags:64}}});return true;
-  }
+  const colors=['green','yellow','red'];
+  const healthEmojis=Object.fromEntries(colors.map(color=>[color,normalizeHealthEmoji(fields[color]?.value,color)]));
+  const invalidColor=colors.find(color=>!healthEmojis[color]);
+  const error=!channel?'Voice channel: choose an empty voice channel.':!template?'Name template: use 0 for the emoji and 1 for the text, once each. Example: Website | 0 1.':invalidColor?invalidColor[0].toUpperCase()+invalidColor.slice(1)+' emoji: paste one Unicode emoji or leave the field blank for the default. Custom server emoji cannot render in channel names.':null;
+  if(error){await rest.post(callback,{body:{type:4,data:{...message(error),flags:64}}});return true;}
   i={...i,data:{options:[{name:'setup',options:Object.entries({channel,template,metric:'health',healthEmojis}).map(([name,value])=>({name,value}))}]}};
  }else if(ui){
   const action=i.data.custom_id.split(':')[2], options=statModalOptions(i.data);
@@ -196,7 +197,7 @@ export function statModal(action){
  if(action==='setup-v2')return {title:'Website service status',custom_id:'statsui:submit:setup-v2',components:[
   statLabel('Voice channel',{...statSelect(8,'channel'),channel_types:[ChannelType.GuildVoice]},'Use an empty voice channel. Its permissions will be replaced.'),
   statLabel('Name template',{type:4,custom_id:'template',style:1,required:true,max_length:85,placeholder:'Status | 0 1'},'0 is the status emoji. 1 is the website service status text.'),
-  ...['Green','Yellow','Red'].map(color=>statLabel(color+' emoji',{type:4,custom_id:color.toLowerCase(),style:1,required:true,max_length:64},'Enter one Unicode emoji.'))
+  ...['Green','Yellow','Red'].map(color=>statLabel(color+' emoji',{type:4,custom_id:color.toLowerCase(),style:1,required:false,max_length:64,placeholder:healthEmojiDefaults[color.toLowerCase()]},'Paste one Unicode emoji, or leave blank for the default.'))
  ]};
  if(action==='viewer')return {title:'Save Verified Role',custom_id:'statsui:submit:viewer',components:[statLabel('Verified Role',statSelect(6,'verified'),'Who can see newly configured stat channels.')]};
  const channel=statLabel('Voice channel',{...statSelect(8,'channel'),channel_types:[ChannelType.GuildVoice]},action==='setup'?'Use an empty channel; its permissions will be replaced.':'Select a currently tracked display.');

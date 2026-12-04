@@ -106,7 +106,9 @@ test('Setup V2 opens five fields and rejects invalid input without changes',asyn
   assert.match(modal.data.components[1].description,/0 is the status emoji.*1 is the website/);
   await handleStatChannel(rest,{...base,type:5,data:{custom_id:modal.data.custom_id}});
   assert.equal(responses[1].data.flags,64);
-  assert.match(responses[1].data.content,/one Unicode emoji/);
+  assert.match(responses[1].data.content,/Voice channel/);
+  await handleStatChannel(rest,{...base,type:5,data:{custom_id:modal.data.custom_id,components:[{component:{custom_id:'channel',values:['v']}},{component:{custom_id:'template',value:'Website | 0 1'}},{component:{custom_id:'yellow',value:'bad'}}]}});
+  assert.match(responses[2].data.content,/Yellow emoji/);
  }finally{store.save=original;delete store.data.statChannelViewer;}
 });
 

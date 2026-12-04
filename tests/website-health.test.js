@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {decodeHealth,fetchHealth,isHealthEmoji,renderHealthChannel,validateHealthTemplate} from '../src/website-health.js';
+import {decodeHealth,fetchHealth,isHealthEmoji,normalizeHealthEmoji,renderHealthChannel,validateHealthTemplate} from '../src/website-health.js';
 test('uses only the separately scoped website availability source',async()=>{
  const status=await fetchHealth(async(url,opts)=>{
   assert.match(url,/\/website-health$/);
@@ -20,4 +20,13 @@ test('replaces only the intended slots and does not copy notes',()=>{
  assert(isHealthEmoji(String.fromCodePoint(0x1f469,0x200d,0x1f4bb)));
  assert(!isHealthEmoji(String.fromCodePoint(0x1f7e2,0x1f7e1)));
  assert(!isHealthEmoji('red'));
+});
+
+test('supports adjacent placeholders, optional emoji and basic Discord shortcodes',()=>{
+ const green=String.fromCodePoint(0x1f7e2);
+ assert.equal(normalizeHealthEmoji('', 'green'),green);
+ assert.equal(normalizeHealthEmoji(':green_circle:', 'green'),green);
+ assert.equal(normalizeHealthEmoji('bad','green'),null);
+ const template=validateHealthTemplate('2026 | 01');
+ assert.equal(renderHealthChannel({template,healthEmojis:{green}},decodeHealth({scope:'website-services',availability:'operational'})),'2026 | '+green+'Operational');
 });
