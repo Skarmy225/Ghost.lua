@@ -1,3 +1,4 @@
+import {handleGiveaway,startGiveaways,stopGiveaways} from './giveaway.js';
 import {statChannelCommand,handleStatChannel,startStatChannels,stopStatChannels,rememberStatVoice,seedStatVoices} from './stat-channels.js';
 // Lithium Support: an always-on Discord bot for AI-first support tickets.
 // Runs anywhere Node 20+ runs (Northflank, a VPS, your PC). See README.md.
@@ -47,6 +48,7 @@ client.once(GatewayDispatchEvents.Ready, async ({ data }) => {
   ready = true;
   startVerification(rest);
   startStatChannels(rest);
+  startGiveaways(rest);
   startTranscriptCleanup(rest);
   startKnowledge(rest);
   const cleanup=()=>purgeUploads().catch(e=>safeLog('[upload-retention]',e));
@@ -67,7 +69,7 @@ client.on(GatewayDispatchEvents.ChannelDelete, ({ data }) => {forgetChannel(data
 client.on(GatewayDispatchEvents.VoiceStateUpdate, ({ data }) => rememberStatVoice(data));
 client.on(GatewayDispatchEvents.InteractionCreate, ({ data }) => {
   if (shuttingDown || data.guild_id !== config.guildId) return;
-  track((async () => {if(!await handleStatChannel(rest,data)&&!await handleVerification(rest,data)&&!await handleAdmin(rest,data)&&!await handleTranscriptView(rest,data))await onInteraction(data);})());
+  track((async () => {if(!await handleGiveaway(rest,data)&&!await handleStatChannel(rest,data)&&!await handleVerification(rest,data)&&!await handleAdmin(rest,data)&&!await handleTranscriptView(rest,data))await onInteraction(data);})());
 });
 client.on(GatewayDispatchEvents.MessageCreate, ({ data }) => {
   if (data.guild_id !== config.guildId) return;
@@ -86,7 +88,7 @@ if (config.port) {
 
 process.on('unhandledRejection', e => {safeLog('[unhandled]', e); shutdown(1);});
 async function shutdown(code = 0) {
-  if (shuttingDown) return; shuttingDown = true; ready = false; stopVerification();stopTranscriptViews();stopKnowledge();clearInterval(retentionTimer); const answers = stopTickets(); const stats = stopStatChannels();
+  if (shuttingDown) return; shuttingDown = true; ready = false; stopVerification();stopTranscriptViews();stopKnowledge();clearInterval(retentionTimer); const answers = stopTickets(); const stats = Promise.allSettled([stopStatChannels(),stopGiveaways()]);
   // Let in-flight bounded requests finish before releasing the single-writer lease.
   setTimeout(() => process.exit(code), 28000).unref();
   await gateway.destroy().catch(() => {});
