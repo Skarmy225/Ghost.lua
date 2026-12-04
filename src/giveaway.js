@@ -59,7 +59,9 @@ ${prizes(g)}
 export function giveawayPanel(g){
  const open=g.status==='open',ended=g.status==='ended',winners=g.winners||[];
  const prizeLines=Object.entries(g.quantities).filter(([,n])=>n).map(([p,n])=>`${p==='lifetime'?'\ud83d\udc8e':p==='pro'?'\u26a1':'\ud83d\udd11'} **${n} \u00d7 ${p==='lifetime'?'Lifetime':p==='pro'?'Pro':'Starter'}** \u00b7 ${p==='starter'?'7 days':p==='pro'?'30 days':'Permanent access'}`).join('\n');
- const components=[{type:12,items:[{media:{url:ended?'https://lithium-exec.com/images/giveaway-ended-owner-v1.png':'https://lithium-exec.com/images/giveaway-owner-v1.png'},description:ended?'Lithium giveaway ended':'Lithium Giveaways'}]}];
+ const planSet=['lifetime','pro','starter'].filter(p=>g.quantities[p]>0).join('-');
+ const banner=ended?'giveaway-ended-owner-v1.png':!planSet||planSet==='lifetime-pro-starter'?'giveaway-owner-v1.png':`giveaway-${planSet}-owner-v1.png`;
+ const components=[{type:12,items:[{media:{url:'https://lithium-exec.com/images/'+banner},description:ended?'Lithium giveaway ended':'Lithium Giveaways'}]}];
  if(ended)components.push({type:10,content:`## \ud83c\udfc6 Giveaway winners\n${winners.length?winners.map(w=>`<@${w.user}> \u00b7 **${giveawayPlans[w.plan]}**`).join('\n'):'No eligible entries.'}`});
  else components.push(
   {type:10,content:'## \ud83c\udf89 Feeling lucky?\nJoin for a chance to win Lithium access. Take a look at the prizes below and enter before the giveaway ends.'},
@@ -100,7 +102,7 @@ This key belongs to your Discord account. Keep it private.
  ]}],allowed_mentions:quiet};};
 
 const update=(rest,i,notice='',selected)=>rest.patch(Routes.webhookMessage(config.appId,i.token),{body:giveawayAdmin(notice,selected)});
-async function repaint(rest,g){if(g.message)await rest.patch(Routes.channelMessage(g.channel,g.message),{body:giveawayPanel(g)});g.publicVersion=10;g.dirty=false;g.lastPaint=Date.now();delete g.lastError;}
+async function repaint(rest,g){if(g.message)await rest.patch(Routes.channelMessage(g.channel,g.message),{body:giveawayPanel(g)});g.publicVersion=11;g.dirty=false;g.lastPaint=Date.now();delete g.lastError;}
 async function recover(rest,g){const messages=await rest.get(Routes.channelMessages(g.channel),{query:new URLSearchParams({limit:'100'})});const found=messages.filter(m=>m.author?.id===config.appId&&hasGiveawayButton(m.components,`giveaway:join:${g.id}`));if(found.length!==1)throw Error('Cannot safely locate a unique posted giveaway. Cancel this draft before creating another.');g.message=found[0].id;g.status='open';await store.save();}
 async function publishGiveaway(rest,g){
  if(!['draft','scheduled'].includes(g.status))throw Error('This giveaway has already been published.');
@@ -134,7 +136,7 @@ async function notifyWinners(rest,g,issue=issueGiveawayPrize){
  if(message){try{await rest.patch(Routes.channelMessage(channel.id,message.id),{body:notice});}catch(e){if(e.status!==404)throw e;message=null;}}if(!message)message=await rest.post(Routes.channelMessages(channel.id),{body:notice});w.dmChannel=channel.id;w.dmMessage=message.id;w.noticeVersion=5;delete w.dmError;}catch(e){w.dmError=true;safeLog('[giveaway-winner-dm]',e);}await store.save();
  }
 }
-export async function tickGiveaways(rest,services={}){if(stopped||tickBusy)return;tickBusy=true;try{await serial(async()=>{for(const g of records()){try{if(['cancelled','deleting'].includes(g.status)){g.status='deleting';await deleteGiveaway(rest,g);continue;}if(g.status==='scheduled'&&g.publishAt<=Date.now()){if(records().filter(x=>['open','drawing','publishing'].includes(x.status)).length>=5)continue;await publishGiveaway(rest,g);}if(g.status==='publishing'){await recover(rest,g);}if(g.status==='drawing'||g.status==='open'&&g.ends<=Date.now())await finishGiveaway(rest,g);if(g.status==='ended')await notifyWinners(rest,g,services.issuePrize);if(g.message&&(g.dirty||g.lastError||g.publicVersion!==10)&&Date.now()-(g.lastPaint||0)>10000){await repaint(rest,g);await store.save();}}catch(e){g.lastError=true;safeLog('[giveaway-worker]',e);}}});}finally{tickBusy=false;}}
+export async function tickGiveaways(rest,services={}){if(stopped||tickBusy)return;tickBusy=true;try{await serial(async()=>{for(const g of records()){try{if(['cancelled','deleting'].includes(g.status)){g.status='deleting';await deleteGiveaway(rest,g);continue;}if(g.status==='scheduled'&&g.publishAt<=Date.now()){if(records().filter(x=>['open','drawing','publishing'].includes(x.status)).length>=5)continue;await publishGiveaway(rest,g);}if(g.status==='publishing'){await recover(rest,g);}if(g.status==='drawing'||g.status==='open'&&g.ends<=Date.now())await finishGiveaway(rest,g);if(g.status==='ended')await notifyWinners(rest,g,services.issuePrize);if(g.message&&(g.dirty||g.lastError||g.publicVersion!==11)&&Date.now()-(g.lastPaint||0)>10000){await repaint(rest,g);await store.save();}}catch(e){g.lastError=true;safeLog('[giveaway-worker]',e);}}});}finally{tickBusy=false;}}
 export function startGiveaways(rest){stopped=false;timer=setInterval(()=>void tickGiveaways(rest).catch(e=>safeLog('[giveaway-tick]',e)),15000);timer.unref();}
 export async function stopGiveaways(){stopped=true;clearInterval(timer);await queue;}
 export async function handleGiveaway(rest,i,services={}){
