@@ -68,7 +68,8 @@ client.on(GatewayDispatchEvents.ChannelDelete, ({ data }) => {forgetChannel(data
 
 client.on(GatewayDispatchEvents.VoiceStateUpdate, ({ data }) => rememberStatVoice(data));
 client.on(GatewayDispatchEvents.InteractionCreate, ({ data }) => {
-  if (shuttingDown || data.guild_id !== config.guildId) return;
+  if (shuttingDown) return;
+  if(data.guild_id!==config.guildId){if(!data.guild_id&&data.data?.custom_id?.startsWith('giveaway:claim:'))track(handleGiveaway(rest,data));return;}
   track((async () => {if(!await handleGiveaway(rest,data)&&!await handleStatChannel(rest,data)&&!await handleVerification(rest,data)&&!await handleAdmin(rest,data)&&!await handleTranscriptView(rest,data))await onInteraction(data);})());
 });
 client.on(GatewayDispatchEvents.MessageCreate, ({ data }) => {
