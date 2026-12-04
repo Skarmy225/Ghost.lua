@@ -107,8 +107,12 @@ export async function handleStatChannel(rest,i){
  if(ui&&i.type===3){
   const action=i.data.custom_id.split(':')[1];
   if(action==='setup'&&!store.data.statChannelViewer){await rest.post(callback,{body:{type:4,data:{...message('Save the Verified Role in Stat channels before setting up a display.'),flags:64}}});return true;}
-  if(['setup','stop','viewer'].includes(action))await rest.post(callback,{body:{type:9,data:statModal(action)}});
+  if(['setup','setup-v2','stop','viewer'].includes(action))await rest.post(callback,{body:{type:9,data:statModal(action)}});
   else await rest.post(callback,{body:{type:4,data:{...message('Open Stat channels again to continue.'),flags:64}}});
+  return true;
+ }
+ if(ui&&i.data.custom_id==='statsui:submit:setup-v2'){
+  await rest.post(callback,{body:{type:4,data:{...message('Preview only. Nothing was saved or changed.'),flags:64}}});
   return true;
  }
  if(ui){
@@ -178,9 +182,14 @@ const statSelect=(type,custom_id,required=true)=>({type,custom_id,required,min_v
 export function statAdminPanel(notice=''){
  const entries=store.data.statChannels??[];
  const summary=entries.map(e=>'<#'+e.channelId+'> · '+names[e.metric]).join('\n');
- return adminCard({title:'Functions / Stat channels',description:['Display server statistics in existing verified-only voice channels.',store.data.statChannelViewer?'**Verified Role:** <@&'+store.data.statChannelViewer+'>':'**Verified Role:** not set. Save it before configuring a display.',summary||'No stat channels are configured.',notice].filter(Boolean).join('\n\n'),components:[{type:1,components:[statButton('Setup','statsui:setup',1),{...statButton('Setup V2','statsui:setup-v2'),disabled:true},statButton('Verified Role','statsui:viewer',3),statButton('Stop tracking','statsui:stop'),statButton('Back','admin:page:functions')]}]});
+ return adminCard({title:'Functions / Stat channels',description:['Display server statistics in existing verified-only voice channels.',store.data.statChannelViewer?'**Verified Role:** <@&'+store.data.statChannelViewer+'>':'**Verified Role:** not set. Save it before configuring a display.',summary||'No stat channels are configured.',notice].filter(Boolean).join('\n\n'),components:[{type:1,components:[statButton('Setup','statsui:setup',1),statButton('Setup V2','statsui:setup-v2'),statButton('Verified Role','statsui:viewer',3),statButton('Stop tracking','statsui:stop'),statButton('Back','admin:page:functions')]}]});
 }
 export function statModal(action){
+ if(action==='setup-v2')return {title:'Setup V2 - Preview',custom_id:'statsui:submit:setup-v2',components:[
+  statLabel('Voice channel',{...statSelect(8,'channel'),channel_types:[ChannelType.GuildVoice]},'Choose a channel. Preview does not change it.'),
+  statLabel('Name template',{type:4,custom_id:'template',style:1,required:true,max_length:85,placeholder:'Status | 0 1'},'0 marks the status slot. 1 is reserved and unused for now.'),
+  ...['Green','Yellow','Red'].map(color=>statLabel(color+' emoji',{type:4,custom_id:color.toLowerCase(),style:1,required:true,max_length:64},'Enter one emoji.'))
+ ]};
  if(action==='viewer')return {title:'Save Verified Role',custom_id:'statsui:submit:viewer',components:[statLabel('Verified Role',statSelect(6,'verified'),'Who can see newly configured stat channels.')]};
  const channel=statLabel('Voice channel',{...statSelect(8,'channel'),channel_types:[ChannelType.GuildVoice]},action==='setup'?'Use an empty channel; its permissions will be replaced.':'Select a currently tracked display.');
  if(action==='stop')return {title:'Stop stat updates',custom_id:'statsui:submit:stop',components:[channel]};

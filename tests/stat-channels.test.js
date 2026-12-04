@@ -43,7 +43,7 @@ test('Functions card exposes setup and returns to Functions',async()=>{
  const setup=buttons.findIndex(b=>b.label==='Setup');
  assert.ok(setup>=0);
  assert.equal(buttons[setup].disabled,undefined);
- assert.deepEqual(buttons[setup+1],{type:2,style:2,label:'Setup V2',custom_id:'statsui:setup-v2',disabled:true});
+ assert.deepEqual(buttons[setup+1],{type:2,style:2,label:'Setup V2',custom_id:'statsui:setup-v2'});
  assert.match(JSON.stringify(card),/Functions \/ Stat channels/);
  assert.match(JSON.stringify(card),/admin:page:functions/);
  const modal=statModal('setup');
@@ -90,4 +90,22 @@ test('role multiselect passes all selected IDs and counts overlapping members on
  const read={roles:async()=>roleIds.map(id=>({id})),members:async()=>[{roles:['a','b','c']},{roles:['c']},{roles:['d']}]};
  assert.equal(await metricValue({metric:'role',roleIds},read),2);
  assert.equal(await metricValue({metric:'role',roleId:'a'},read),1);
+});
+
+test('Setup V2 opens a five-field preview and does not change state or channels',async()=>{
+ const responses=[];
+ const rest={post:async(route,{body})=>responses.push(body),get:async()=>assert.fail('unexpected read'),patch:async()=>assert.fail('unexpected update')};
+ const original=store.save;store.save=async()=>assert.fail('unexpected save');
+ const base={id:'a',token:'fake',guild_id:config.guildId,member:{user:{id:config.ownerIds[0]}}};
+ try{
+  await handleStatChannel(rest,{...base,type:3,data:{custom_id:'statsui:setup-v2'}});
+  const modal=responses[0];
+  assert.equal(modal.type,9);
+  assert.deepEqual(modal.data.components.map(row=>row.component.custom_id),['channel','template','green','yellow','red']);
+  assert.deepEqual(modal.data.components[0].component.channel_types,[2]);
+  assert.match(modal.data.components[1].description,/0 marks.*1 is reserved/);
+  await handleStatChannel(rest,{...base,type:5,data:{custom_id:modal.data.custom_id}});
+  assert.equal(responses[1].data.flags,64);
+  assert.match(responses[1].data.content,/Nothing was saved/);
+ }finally{store.save=original;}
 });
