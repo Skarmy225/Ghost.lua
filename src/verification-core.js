@@ -1,7 +1,7 @@
 import {createHash,randomBytes} from 'node:crypto';
 
 export const verificationDefaults=Object.freeze({enabled:false,role:'',antiVpn:true,antiProxy:true,antiTor:true,antiHosting:true,antiAlt:true,minAccountAge:true});
-export const securityChecks=Object.freeze({antiVpn:'VPN blocking',antiProxy:'Proxy blocking',antiTor:'Tor blocking',antiHosting:'Datacentre blocking',antiAlt:'Network / linked-account checks',minAccountAge:'Discord account age (7 days)'});
+export const securityChecks=Object.freeze({antiVpn:'VPN blocking',antiProxy:'Proxy blocking',antiTor:'Tor blocking',antiHosting:'Datacentre blocking',minAccountAge:'Discord account age (7 days)'});
 export const policyHash=p=>createHash('sha256').update(JSON.stringify(Object.fromEntries(Object.keys(verificationDefaults).map(k=>[k,p[k]])))).digest('hex');
 export const makeChallenge=()=>{const token=randomBytes(32).toString('base64url');return {token,hash:createHash('sha256').update(token).digest('hex')};};
 const snowflake=id=>typeof id==='string'&&/^\d{17,20}$/.test(id);

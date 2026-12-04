@@ -1,0 +1,128 @@
+import { ChannelType, PermissionFlagsBits as P, Routes } from '@discordjs/core';
+import { config } from './config.js';
+import { store, isOwner } from './settings.js';
+import { safeLog } from './security.js';
+
+const names={members:'Members (approximate)',role:'Members with a role',people:'People (no bots)',bots:'Bots',boosts:'Server boosts',roles:'Server roles'};
+const needsMembers=new Set(['role','people','bots']);
+const str=(name,description,max_length,required=false)=>({type:3,name,description,max_length,required});
+const voice={type:7,name:'channel',description:'Existing empty voice channel',channel_types:[ChannelType.GuildVoice],required:true};
+export const statChannelCommand={name:'statchannel',description:'Manage display-only voice channels',type:1,contexts:[0],default_member_permissions:'0',options:[
+ {type:1,name:'setup',description:'Replace channel overwrites with verified-only display access',options:[voice,{type:8,name:'verified',description:'Role allowed to see the channel',required:true},{type:3,name:'metric',description:'What to track',required:true,choices:Object.entries(names).map(([value,name])=>({name,value}))},str('label','Text before the divider',40,true),{type:8,name:'role',description:'Role to count for Members with a role'},str('divider','Divider; defaults to │',8),str('before','Text or emoji before the value',20),str('after','Text or emoji after the value',20)]},
+ {type:1,name:'list',description:'List configured stat channels'},
+ {type:1,name:'stop',description:'Stop updates without changing the channel or its permissions',options:[voice]}
+]};
+const forbid=['Connect','Speak','Stream','UseVAD','PrioritySpeaker','RequestToSpeak','UseSoundboard','UseExternalSounds','UseEmbeddedActivities','MoveMembers','SendMessages','SendTTSMessages','SendVoiceMessages','SendPolls','AddReactions','ReadMessageHistory','AttachFiles','EmbedLinks','UseApplicationCommands','UseExternalApps','CreatePublicThreads','CreatePrivateThreads','SendMessagesInThreads','CreateInstantInvite','ManageWebhooks','SetVoiceChannelStatus'].reduce((mask,key)=>mask|(P[key]??0n),0n);
+const clean=s=>String(s??'').replace(/[\p{Cc}\u200B\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu,'').trim();
+export function statOverwrites(guild,viewer,bot){
+ if(guild===viewer)throw new Error('Choose a verified role other than @everyone.');
+ const row=(id,type,allow,deny)=>({id,type,allow:String(allow),deny:String(deny)});
+ return [row(guild,0,0n,forbid|P.ViewChannel),row(viewer,0,P.ViewChannel,forbid),row(bot,1,P.ViewChannel|P.ManageChannels|P.ManageRoles,forbid)];
+}
+export function statName(entry,value){
+ const text=[entry.label,entry.divider,entry.before,value,entry.after].map(clean).filter(Boolean).join(' ');
+ let name='';
+ for(const {segment} of new Intl.Segmenter().segment(text)){if(name.length+segment.length>100)break;name+=segment;}
+ return name.trimEnd();
+}
+let queue=Promise.resolve(),timer,active=false,voicesKnown=false;
+const voices=new Map(), cooldown=new Map();
+const next=fn=>{const p=queue.then(fn);queue=p.catch(()=>{});return p;};
+export function rememberStatVoice(data){
+ if(data.guild_id!==config.guildId)return;
+ if(data.channel_id)voices.set(data.user_id,data.channel_id);
+ else voices.delete(data.user_id);
+}
+export function seedStatVoices(data){
+ if(data.id!==config.guildId||!Array.isArray(data.voice_states))return;
+ voices.clear();for(const state of data.voice_states)if(state.channel_id)voices.set(state.user_id,state.channel_id);
+ voicesKnown=true;
+}
+export function statReaders(rest,guildId){
+ let guild,roles,members;
+ return {
+ guild:()=>guild??=rest.get(Routes.guild(guildId),{query:new URLSearchParams({with_counts:'true'})}),
+ roles:()=>roles??=rest.get(Routes.guildRoles(guildId)),
+ members:()=>members??=(async()=>{
+  if(process.env.STAT_CHANNELS_MEMBER_LIST!=='true')throw new Error('Enable Server Members Intent and STAT_CHANNELS_MEMBER_LIST=true for this metric.');
+  const all=[];let after='0';
+  for(let page=0;page<50;page++){
+   const batch=await rest.get(Routes.guildMembers(guildId),{query:new URLSearchParams({limit:'1000',after})});
+   if(!Array.isArray(batch))throw new Error('Member list unavailable.');
+   all.push(...batch);if(batch.length<1000)return all;
+   const last=batch.at(-1)?.user?.id;if(!last||BigInt(last)<=BigInt(after))throw new Error('Member listing stalled.');
+   after=last;
+  }
+  throw new Error('Server too large for exact role, people or bot counts.');
+ })()
+ };
+}
+export async function metricValue(entry,r){
+ if(entry.metric==='members'){const g=await r.guild();return g.approximate_member_count??'Unavailable';}
+ if(entry.metric==='boosts'){const g=await r.guild();return g.premium_subscription_count??0;}
+ if(entry.metric==='roles')return Math.max(0,(await r.roles()).length-1);
+ if(entry.metric==='role'&&!(await r.roles()).some(x=>x.id===entry.roleId))return 'Role deleted';
+ const members=await r.members();
+ if(entry.metric==='role')return members.filter(m=>m.roles?.includes(entry.roleId)).length;
+ if(entry.metric==='people')return members.filter(m=>!m.user?.bot).length;
+ if(entry.metric==='bots')return members.filter(m=>m.user?.bot).length;
+ throw new Error('Unknown metric.');
+}
+export function startStatChannels(rest){
+ if(timer)return;
+ timer=setInterval(()=>{if(active)return;active=true;void next(async()=>{
+  const read=statReaders(rest,config.guildId);
+  for(const entry of store.data.statChannels??[]){
+   if((cooldown.get(entry.channelId)??0)>Date.now())continue;
+   try{
+    const ch=await rest.get(Routes.channel(entry.channelId));
+    if(ch?.guild_id!==config.guildId||ch.type!==ChannelType.GuildVoice)continue;
+    const name=statName(entry,await metricValue(entry,read));
+    if(name!==ch.name){await rest.patch(Routes.channel(ch.id),{body:{name},reason:'Refresh stat display'});cooldown.set(ch.id,Date.now()+360000);}
+   }catch(e){safeLog('[stat-channel-refresh]',e);}
+  }
+ }).finally(()=>{active=false;}).catch(e=>safeLog('[stat-channels]',e));},60000);
+ timer.unref();
+}
+export function stopStatChannels(){clearInterval(timer);timer=undefined;return queue;}
+export async function handleStatChannel(rest,i){
+ if(i.type!==2||i.data?.name!=='statchannel'||i.guild_id!==config.guildId)return false;
+ const callback=Routes.interactionCallback(i.id,i.token);
+ const message=(content)=>({content,allowed_mentions:{parse:[]}});
+ if(!isOwner(i.member?.user?.id)){await rest.post(callback,{body:{type:4,data:{...message('Only bot owners can manage stat channels.'),flags:64}}});return true;}
+ await rest.post(callback,{body:{type:5,data:{flags:64}}});
+ const reply=content=>rest.patch(Routes.webhookMessage(config.appId,i.token,'@original'),{body:message(content)});
+ try {await next(async()=>{
+  const sub=i.data.options?.[0], opts=Object.fromEntries((sub?.options??[]).map(o=>[o.name,o.value]));
+  const entries=store.data.statChannels??[];
+  if(sub?.name==='list'){
+   await reply(entries.map(e=>'<#'+e.channelId+'> · '+e.label+' ('+names[e.metric]+')').join('\n').slice(0,1950)||'No stat channels are configured.');
+   return;
+  }
+  if(sub?.name==='stop'){store.data.statChannels=entries.filter(e=>e.channelId!==opts.channel);try{await store.save();}catch(e){store.data.statChannels=entries;throw e;}await reply('Updates stopped. Name and permissions were not changed.');return;}
+  if(sub?.name!=='setup'||!Object.hasOwn(names,opts.metric)||!clean(opts.label)||opts.verified===config.guildId){await reply('Choose a voice channel, a verified role, a metric and a label.');return;}
+  if((opts.metric==='role')!==Boolean(opts.role)){await reply('Select a role to count only for the role metric.');return;}
+  if(needsMembers.has(opts.metric)&&process.env.STAT_CHANNELS_MEMBER_LIST!=='true'){await reply('Enable Server Members Intent and STAT_CHANNELS_MEMBER_LIST=true for this metric.');return;}
+  if(!entries.some(e=>e.channelId===opts.channel)&&entries.length>=12){await reply('There can be at most 12 stat channels.');return;}
+  const ch=await rest.get(Routes.channel(opts.channel)), read=statReaders(rest,config.guildId);
+  const channelRoles=await read.roles();
+  if(!channelRoles.some(r=>r.id===opts.verified)||opts.role&&!channelRoles.some(r=>r.id===opts.role)){await reply('One of the selected roles no longer exists.');return;}
+  if(ch?.guild_id!==config.guildId||ch.type!==ChannelType.GuildVoice||!voicesKnown||[...voices.values()].includes(ch.id)){await reply('Select an empty voice channel in this server once the bot has loaded the voice state.');return;}
+  const entry={channelId:ch.id,viewer:opts.verified,metric:opts.metric,roleId:opts.role??null,label:clean(opts.label),divider:clean(opts.divider)||'│',before:clean(opts.before),after:clean(opts.after)};
+  const name=statName(entry,await metricValue(entry,read));
+  await store.save();
+  if([...voices.values()].includes(ch.id)){await reply('Someone joined the channel during setup. Try again once it is empty.');return;}
+  const changed=name!==ch.name;
+  await rest.patch(Routes.channel(ch.id),{body:{...(changed?{name}:{}),permission_overwrites:statOverwrites(config.guildId,opts.verified,config.appId)},reason:'Configure verified-only stat display'});
+  store.data.statChannels=[...entries.filter(e=>e.channelId!==ch.id),entry];
+  try {await store.save();}catch(e){
+   store.data.statChannels=entries;
+   try {await rest.patch(Routes.channel(ch.id),{body:{...(changed?{name:ch.name}:{}),permission_overwrites:ch.permission_overwrites??[]},reason:'Restore original permissions after settings write failed'});}
+   catch {await reply('Settings could not be saved or rolled back. Check the selected channel permissions and name.');return;}
+   throw e;
+  }
+  if(changed)cooldown.set(ch.id,Date.now()+360000);
+  await reply('Tracking in <#'+ch.id+'>: '+name+'. Verified members can view only; Discord administrators bypass channel restrictions.');
+ });}catch(e){safeLog('[stat-channel-setup]',e);await reply('Could not update the stat channel. Check bot permissions and try again.');}
+ return true;
+}

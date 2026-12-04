@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {randomBytes} from 'node:crypto';
 const dir=await mkdtemp(join(tmpdir(),'lithium-verification-'));
-Object.assign(process.env,{DISCORD_TOKEN:'fake',DISCORD_APP_ID:'1547954845154148393',DISCORD_GUILD_ID:'1522242278624727041',CONFIG_MASTER_KEY:randomBytes(32).toString('base64'),DATA_DIR:dir});
+Object.assign(process.env,{DISCORD_TOKEN:'fake',SUPABASE_SERVICE_ROLE_KEY:'fake-verification-test-only',DISCORD_APP_ID:'1547954845154148393',DISCORD_GUILD_ID:'1522242278624727041',CONFIG_MASTER_KEY:randomBytes(32).toString('base64'),DATA_DIR:dir});
 const {config}=await import('../src/config.js');
 const {store,initSettings}=await import('../src/settings.js');
 const {verificationDefaults,policyHash}=await import('../src/verification-core.js');
@@ -34,3 +34,10 @@ test('audit delivery acknowledges only after Discord accepts the message and ret
 });
 
 test('verification output is a single final result and intermediate audit events stay silent',async()=>{const {verificationLogMessage}=await import('../src/verification.js');for(const outcome of ['started','approved'])assert.equal(verificationLogMessage({outcome}),null);for(const outcome of ['review','blocked','failed']){const body=verificationLogMessage({outcome,discord_id:user,detail:{reasons:['network_reused']}});assert.match(body.content,/failed verification/);assert.ok(!body.embeds);assert.ok(!body.content.includes('review'));}assert.match(verificationLogMessage({outcome:'verified',discord_id:user}).content,/was verified and server channels were unlocked/);});
+
+test('a departed member never prevents a later approved member receiving their role',async()=>{
+ const p={...verificationDefaults,enabled:true,role};store.data.verification=p;delete store.data.verificationLogChannel;config.logChannel='';
+ const make=id=>({id:'job-1234567890abc'+id,guild_id:config.guildId,discord_id:id,role_id:role,status:'approved',policy_hash:policyHash(p),created_at:new Date().toISOString(),expires_at:new Date(Date.now()+60000).toISOString(),evidence:{account_id:'11111111-2222-4333-8444-555555555555',linked_discord_id:id,linked_account_verified:true,single_use_claimed:true,vpn:false,proxy:false,tor:false,hosting:false,network_conflict:false,network_observed:true,account_conflict:false}});
+ global.fetch=async(url,init)=>{const b=JSON.parse(init.body);return Response.json(b.action==='poll'?{protocol:1,jobs:[make(user),make(other)]}:b.action==='status'?{protocol:1,ready:true,policy_hash:b.policy_hash}:b.action==='members'?{protocol:1,members:[]}:{protocol:1,events:[]});};
+ const rest=restMock(),get=rest.get;rest.get=async route=>{if(route.endsWith('/members/'+user)){const e=new Error('Member gone');e.status=404;throw e;}return get(route);};startVerification(rest);await pollVerification(rest);stopVerification();assert.ok(rest.calls.some(c=>c[0]==='put'&&c[1].includes(other)));
+});
