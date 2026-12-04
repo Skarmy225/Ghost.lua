@@ -1,3 +1,4 @@
+import {statChannelCommand,handleStatChannel,startStatChannels,stopStatChannels,rememberStatVoice,seedStatVoices} from './stat-channels.js';
 // Lithium Support: an always-on Discord bot for AI-first support tickets.
 // Runs anywhere Node 20+ runs (Northflank, a VPS, your PC). See README.md.
 import { createServer } from "node:http";
@@ -22,7 +23,7 @@ const rest = new REST({ version: "10" }).setToken(config.token);
 const gateway = new WebSocketManager({
   token: config.token,
   // Message Content is a privileged intent: switch it on in the Developer Portal → Bot.
-  intents: GatewayIntentBits.Guilds | GatewayIntentBits.GuildMessages | GatewayIntentBits.MessageContent,
+  intents: GatewayIntentBits.Guilds | GatewayIntentBits.GuildVoiceStates | GatewayIntentBits.GuildMessages | GatewayIntentBits.MessageContent,
   rest,
 });
 const client = new Client({ rest, gateway });
@@ -37,14 +38,15 @@ client.once(GatewayDispatchEvents.Ready, async ({ data }) => {
   console.log(`Logged in as ${data.user.username} (${data.user.id})`);
   try {
     // Upsert only our commands: never bulk-delete unrelated commands from the application.
-    for (const command of [adminCommand,panelCommand]) await rest.post(Routes.applicationGuildCommands(config.appId, config.guildId), {body: command});
-    console.log("/admin and /panel are registered");
+    for (const command of [adminCommand,panelCommand,statChannelCommand]) await rest.post(Routes.applicationGuildCommands(config.appId, config.guildId), {body: command});
+    console.log("/admin, /panel and /statchannel are registered");
   } catch (e) {
     safeLog("[command-register]", e);
     return;
   }
   ready = true;
   startVerification(rest);
+  startStatChannels(rest);
   startTranscriptCleanup(rest);
   startKnowledge(rest);
   const cleanup=()=>purgeUploads().catch(e=>safeLog('[upload-retention]',e));
@@ -54,6 +56,7 @@ client.once(GatewayDispatchEvents.Ready, async ({ data }) => {
 // Keep a cache of ticket channels (their topic holds the ticket's owner and AI state).
 client.on(GatewayDispatchEvents.GuildCreate, ({ data }) => {
   if (data.id !== config.guildId) return;
+  seedStatVoices(data);
   for (const ch of data.channels ?? []) {rememberChannel(ch);rememberTranscriptView(ch);}
   console.log(`Watching ${data.name}`);
 });
@@ -61,9 +64,10 @@ client.on(GatewayDispatchEvents.ChannelCreate, ({ data }) => {rememberChannel(da
 client.on(GatewayDispatchEvents.ChannelUpdate, ({ data }) => {rememberChannel(data);rememberTranscriptView(data);});
 client.on(GatewayDispatchEvents.ChannelDelete, ({ data }) => {forgetChannel(data.id);forgetTranscriptView(data.id);});
 
+client.on(GatewayDispatchEvents.VoiceStateUpdate, ({ data }) => rememberStatVoice(data));
 client.on(GatewayDispatchEvents.InteractionCreate, ({ data }) => {
   if (shuttingDown || data.guild_id !== config.guildId) return;
-  track((async () => {if(!await handleVerification(rest,data)&&!await handleAdmin(rest,data)&&!await handleTranscriptView(rest,data))await onInteraction(data);})());
+  track((async () => {if(!await handleStatChannel(rest,data)&&!await handleVerification(rest,data)&&!await handleAdmin(rest,data)&&!await handleTranscriptView(rest,data))await onInteraction(data);})());
 });
 client.on(GatewayDispatchEvents.MessageCreate, ({ data }) => {
   if (data.guild_id !== config.guildId) return;
@@ -82,11 +86,11 @@ if (config.port) {
 
 process.on('unhandledRejection', e => {safeLog('[unhandled]', e); shutdown(1);});
 async function shutdown(code = 0) {
-  if (shuttingDown) return; shuttingDown = true; ready = false; stopVerification();stopTranscriptViews();stopKnowledge();clearInterval(retentionTimer); const answers = stopTickets();
+  if (shuttingDown) return; shuttingDown = true; ready = false; stopVerification();stopTranscriptViews();stopKnowledge();clearInterval(retentionTimer); const answers = stopTickets(); const stats = stopStatChannels();
   // Let in-flight bounded requests finish before releasing the single-writer lease.
   setTimeout(() => process.exit(code), 28000).unref();
   await gateway.destroy().catch(() => {});
-  await Promise.race([Promise.allSettled([...operations, answers]), new Promise(resolve => setTimeout(resolve, 20000))]);
+  await Promise.race([Promise.allSettled([...operations, answers, stats]), new Promise(resolve => setTimeout(resolve, 20000))]);
   await store.close(); process.exit(code);
 }
 process.on('SIGTERM', () => shutdown());
