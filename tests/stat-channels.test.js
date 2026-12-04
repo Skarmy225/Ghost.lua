@@ -42,7 +42,7 @@ test('Functions card exposes setup and returns to Functions',async()=>{
  assert.match(JSON.stringify(card),/Functions \/ Stat channels/);
  assert.match(JSON.stringify(card),/admin:page:functions/);
  const modal=statModal('setup');
- assert.equal(modal.components.length,5);
+ assert.equal(modal.components.length,4);
  assert.deepEqual(modal.components[0].component.channel_types,[2]);
  assert.deepEqual(statModalOptions({components:[{component:{custom_id:'channel',values:['v']}},{component:{custom_id:'format',value:'Members\r\n│\r\n👥'}}]}),[{name:'channel',value:'v'},{name:'label',value:'Members'},{name:'divider',value:'│'},{name:'before',value:'👥'}]);
 });
@@ -57,4 +57,21 @@ test('templates preserve spacing and replace only a single standalone zero',asyn
  assert.equal(validStatTemplate('Members\n0'),null);
  assert.deepEqual(statModalOptions({components:[{component:{custom_id:'template',value:'Verified │ (0)'}}]}),[{name:'template',value:'Verified │ (0)'}]);
  assert.equal(statModalOptions({components:[{component:{custom_id:'template',value:'Missing number'}}]}),null);
+});
+
+test('saves the viewer once and counts a different role without a duplicate selector',async()=>{
+ const channel='222222222222222222',viewer='333333333333333333',counted='444444444444444444',patches=[];
+ const original=store.save;store.save=async()=>{};
+ try{
+  seedStatVoices({id:config.guildId,voice_states:[]});
+  const rest={post:async()=>{},get:async route=>route.endsWith('/roles')?[{id:viewer},{id:counted}]:route.includes('/channels/')?{id:channel,guild_id:config.guildId,type:2,name:'before'}:[{user:{id:'1'},roles:[counted]},{user:{id:'2'},roles:[viewer]}],patch:async(route,req)=>patches.push([route,req.body])};
+  const base={id:'a',token:'fake',type:5,guild_id:config.guildId,member:{user:{id:config.ownerIds[0]}}};
+  const select=(custom_id,value)=>({component:{custom_id,values:[value]}});
+  await handleStatChannel(rest,{...base,data:{custom_id:'statsui:submit:viewer',components:[select('verified',viewer)]}});
+  assert.equal(store.data.statChannelViewer,viewer);
+  await handleStatChannel(rest,{...base,data:{custom_id:'statsui:submit:setup',components:[select('channel',channel),select('metric','role'),select('role',counted),{component:{custom_id:'template',value:'Members | (0)'}}]}});
+  assert.equal(store.data.statChannels[0].viewer,viewer);
+  assert.equal(store.data.statChannels[0].roleId,counted);
+  assert.equal(patches[1][1].name,'Members | (1)');
+ }finally{store.save=original;delete store.data.statChannels;delete store.data.statChannelViewer;}
 });
