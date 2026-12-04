@@ -5,3 +5,5 @@ Bot owners can open /admin → Functions → Stat channels. Use Setup or Stop tr
 Member totals are approximate. Accurate per-role, people and bot counts require enabling Server Members Intent in the Discord application; the worker reads the member list via REST. Boosts and server-role totals do not require this privileged setting. No website or executor integration is part of these commands.
 
 Settings are stored with the bot's encrypted state. The bot needs to manage the selected channel and its permission overwrites. Refresh runs each minute and spaces renames for a channel by at least six minutes. Test with both verified and unverified non-admin accounts before selecting any production display.
+
+In the Functions panel, select up to 25 roles when using Members with a role. Anyone with at least one selected role is counted once. Existing single-role counters still work, and /statchannel setup accepts a single role.

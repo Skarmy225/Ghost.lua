@@ -71,7 +71,18 @@ test('saves the viewer once and counts a different role without a duplicate sele
   assert.equal(store.data.statChannelViewer,viewer);
   await handleStatChannel(rest,{...base,data:{custom_id:'statsui:submit:setup',components:[select('channel',channel),select('metric','role'),select('role',counted),{component:{custom_id:'template',value:'Members | (0)'}}]}});
   assert.equal(store.data.statChannels[0].viewer,viewer);
-  assert.equal(store.data.statChannels[0].roleId,counted);
+  assert.deepEqual(store.data.statChannels[0].roleIds,[counted]);
   assert.equal(patches[1][1].name,'Members | (1)');
  }finally{store.save=original;delete store.data.statChannels;delete store.data.statChannelViewer;}
+});
+
+test('role multiselect passes all selected IDs and counts overlapping members only once',async()=>{
+ const {statModal,statModalOptions}=await import('../src/stat-channels.js');
+ const field=statModal('setup').components.find(x=>x.component.custom_id==='role');
+ assert.equal(field.component.max_values,25);
+ const roleIds=['a','b','c'];
+ assert.deepEqual(statModalOptions({components:[{component:{custom_id:'role',values:roleIds}}]}),[{name:'roles',value:roleIds}]);
+ const read={roles:async()=>roleIds.map(id=>({id})),members:async()=>[{roles:['a','b','c']},{roles:['c']},{roles:['d']}]};
+ assert.equal(await metricValue({metric:'role',roleIds},read),2);
+ assert.equal(await metricValue({metric:'role',roleId:'a'},read),1);
 });

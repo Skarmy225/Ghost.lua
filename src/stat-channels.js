@@ -5,6 +5,7 @@ import { store, isOwner } from './settings.js';
 import { safeLog } from './security.js';
 
 const names={members:'Members (approximate)',role:'Members with a role',people:'People (no bots)',bots:'Bots',boosts:'Server boosts',roles:'Server roles'};
+const maxCountedRoles=25;
 const needsMembers=new Set(['role','people','bots']);
 const str=(name,description,max_length,required=false)=>({type:3,name,description,max_length,required});
 const voice={type:7,name:'channel',description:'Existing empty voice channel',channel_types:[ChannelType.GuildVoice],required:true};
@@ -69,9 +70,13 @@ export async function metricValue(entry,r){
  if(entry.metric==='members'){const g=await r.guild();return g.approximate_member_count??'Unavailable';}
  if(entry.metric==='boosts'){const g=await r.guild();return g.premium_subscription_count??0;}
  if(entry.metric==='roles')return Math.max(0,(await r.roles()).length-1);
- if(entry.metric==='role'&&!(await r.roles()).some(x=>x.id===entry.roleId))return 'Role deleted';
+ if(entry.metric==='role'){
+  const configured=new Set(entry.roleIds??(entry.roleId?[entry.roleId]:[]));
+  const live=new Set((await r.roles()).filter(role=>configured.has(role.id)).map(role=>role.id));
+  if(!live.size)return 'Role deleted';
+  return (await r.members()).filter(member=>member.roles?.some(role=>live.has(role))).length;
+ }
  const members=await r.members();
- if(entry.metric==='role')return members.filter(m=>m.roles?.includes(entry.roleId)).length;
  if(entry.metric==='people')return members.filter(m=>!m.user?.bot).length;
  if(entry.metric==='bots')return members.filter(m=>m.user?.bot).length;
  throw new Error('Unknown metric.');
@@ -137,15 +142,15 @@ export async function handleStatChannel(rest,i){
   if(opts.template!==undefined&&!template){await reply('Use one line with exactly one standalone 0 for the value, for example: Verified | (0).');return;}
   if(sub?.name!=='setup'||!opts.channel||!Object.hasOwn(names,opts.metric)||(!template&&!clean(opts.label))){await reply('Choose a voice channel, metric and name template.');return;}
   if(!viewer||viewer===config.guildId){await reply('Save the Verified Role in Stat channels first.');return;}
-  if(opts.metric==='role'&&!opts.role){await reply('Choose the role to count. The saved Verified Role only controls visibility.');return;}
-  const countedRole=opts.metric==='role'?opts.role:null;
+  const countedRoles=opts.metric==='role'?[...new Set(Array.isArray(opts.roles)?opts.roles:(opts.role?[opts.role]:[]))]:[];
+  if(opts.metric==='role'&&(!countedRoles.length||countedRoles.length>maxCountedRoles||countedRoles.includes(config.guildId))){await reply('Choose 1 to 25 roles to count, excluding @everyone. The saved Verified Role only controls visibility.');return;}
   if(!entries.some(e=>e.channelId===opts.channel)&&entries.length>=12){await reply('There can be at most 12 stat channels.');return;}
   const ch=await rest.get(Routes.channel(opts.channel)), read=statReaders(rest,config.guildId);
   const channelRoles=await read.roles();
   if(!channelRoles.some(r=>r.id===viewer)){await reply('The saved Verified Role was deleted. Choose a new one in Stat channels.');return;}
-  if(countedRole&&!channelRoles.some(r=>r.id===countedRole)){await reply('The role to count no longer exists.');return;}
+  if(countedRoles.some(id=>!channelRoles.some(r=>r.id===id))){await reply('One of the selected roles no longer exists.');return;}
   if(ch?.guild_id!==config.guildId||ch.type!==ChannelType.GuildVoice||!voicesKnown||[...voices.values()].includes(ch.id)){await reply('Select an empty voice channel in this server once the bot has loaded the voice state.');return;}
-  const entry={channelId:ch.id,viewer,metric:opts.metric,roleId:countedRole,...(template?{template}:{}),label:clean(opts.label),divider:clean(opts.divider)||'│',before:clean(opts.before),after:clean(opts.after)};
+  const entry={channelId:ch.id,viewer,metric:opts.metric,roleIds:countedRoles,...(template?{template}:{}),label:clean(opts.label),divider:clean(opts.divider)||'│',before:clean(opts.before),after:clean(opts.after)};
   let value;
   try{value=await metricValue(entry,read);}catch(e){if(needsMembers.has(entry.metric)&&[401,403].includes(e.status)){await reply('Discord denied member-list access. Enable Server Members Intent on this bot in the Discord Developer Portal.');return;}throw e;}
   const name=statName(entry,value);
@@ -182,13 +187,15 @@ export function statModal(action){
  return {title:'Setup stat channel',custom_id:'statsui:submit:setup',components:[
   channel,
   statLabel('Metric',{...statSelect(3,'metric'),options:Object.entries(names).map(([value,label])=>({label,value}))}),
-  statLabel('Role to count',statSelect(6,'role',false),'Only for the Members with a role metric.'),
+  statLabel('Roles to count',{...statSelect(6,'role',false),max_values:maxCountedRoles},'For Members with a role. A member with multiple selected roles counts once.'),
   statLabel('Name template',{type:4,custom_id:'template',style:1,required:true,min_length:1,max_length:85,placeholder:'Verified │ (0)'},'Enter the whole name. 0 updates to the selected value.')
  ]};
 }
 export function statModalOptions(data){
  const rows=Object.fromEntries((data.components??[]).map(row=>{const c=row.component??row.components?.[0];return [c?.custom_id,c];}));
- const options=['channel','verified','metric','role'].flatMap(name=>rows[name]?.values?.[0]?[{name,value:rows[name].values[0]}]:[]);
+ const options=['channel','verified','metric'].flatMap(name=>rows[name]?.values?.[0]?[{name,value:rows[name].values[0]}]:[]);
+ const selectedRoles=rows.role?.values;
+ if(Array.isArray(selectedRoles)&&selectedRoles.length)options.push({name:'roles',value:selectedRoles});
  if(rows.template?.value!=null){
   const template=validStatTemplate(rows.template.value);
   if(!template)return null;
