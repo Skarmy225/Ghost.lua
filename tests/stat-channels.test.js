@@ -119,8 +119,8 @@ test('website status setup uses the new source and retains existing counters',as
  store.data.statChannels=[{channelId:other,metric:'role'}];
  store.save=async()=>{};
  globalThis.fetch=async url=>{
-  assert.match(url,/\/website-health$/);
-  return {ok:true,json:async()=>({scope:'website-services',availability:'degraded',note:'Private note not copied'})};
+  assert.match(url,/\/site-status$/);
+  return Response.json({state:'updating',note:'Private note not copied'});
  };
  try{
   seedStatVoices({id:config.guildId,voice_states:[]});
