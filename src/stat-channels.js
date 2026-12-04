@@ -1,3 +1,4 @@
+import {adminCard} from './admin-layout.js';
 import { ChannelType, PermissionFlagsBits as P, Routes } from '@discordjs/core';
 import { config } from './config.js';
 import { store, isOwner } from './settings.js';
@@ -86,10 +87,22 @@ export function startStatChannels(rest){
 }
 export function stopStatChannels(){clearInterval(timer);timer=undefined;return queue;}
 export async function handleStatChannel(rest,i){
- if(i.type!==2||i.data?.name!=='statchannel'||i.guild_id!==config.guildId)return false;
+ const ui=[3,5].includes(i.type)&&i.data?.custom_id?.startsWith('statsui:');
+ if(i.guild_id!==config.guildId||(!ui&&(i.type!==2||i.data?.name!=='statchannel')))return false;
  const callback=Routes.interactionCallback(i.id,i.token);
  const message=(content)=>({content,allowed_mentions:{parse:[]}});
  if(!isOwner(i.member?.user?.id)){await rest.post(callback,{body:{type:4,data:{...message('Only bot owners can manage stat channels.'),flags:64}}});return true;}
+ if(ui&&i.type===3){
+  const action=i.data.custom_id.split(':')[1];
+  if(['setup','stop'].includes(action))await rest.post(callback,{body:{type:9,data:statModal(action)}});
+  else await rest.post(callback,{body:{type:4,data:{...message('Open Stat channels again to continue.'),flags:64}}});
+  return true;
+ }
+ if(ui){
+  const action=i.data.custom_id.split(':')[2], options=statModalOptions(i.data);
+  if(!['setup','stop'].includes(action)||!options){await rest.post(callback,{body:{type:4,data:{...message('Check the name format: label up to 40 characters, divider up to 8, and prefix and suffix up to 20 each.'),flags:64}}});return true;}
+  i={...i,data:{options:[{name:action,options}]}};
+ }
  await rest.post(callback,{body:{type:5,data:{flags:64}}});
  const reply=content=>rest.patch(Routes.webhookMessage(config.appId,i.token,'@original'),{body:message(content)});
  try {await next(async()=>{
@@ -125,4 +138,34 @@ export async function handleStatChannel(rest,i){
   await reply('Tracking in <#'+ch.id+'>: '+name+'. Verified members can view only; Discord administrators bypass channel restrictions.');
  });}catch(e){safeLog('[stat-channel-setup]',e);await reply('Could not update the stat channel. Check bot permissions and try again.');}
  return true;
+}
+
+
+const statButton=(label,id,style=2)=>({type:2,style,label,custom_id:id});
+const statLabel=(label,component,description)=>({type:18,label,...(description?{description}:{}),component});
+const statSelect=(type,custom_id,required=true)=>({type,custom_id,required,min_values:required?1:0,max_values:1});
+export function statAdminPanel(notice=''){
+ const entries=store.data.statChannels??[];
+ const summary=entries.map(e=>'<#'+e.channelId+'> · '+names[e.metric]).join('\n');
+ return adminCard({title:'Functions / Stat channels',description:['Display server statistics in existing verified-only voice channels.',summary||'No stat channels are configured.',notice].filter(Boolean).join('\n\n'),components:[{type:1,components:[statButton('Setup','statsui:setup',1),statButton('Stop tracking','statsui:stop'),statButton('Back','admin:page:functions')]}]});
+}
+export function statModal(action){
+ const channel=statLabel('Voice channel',{...statSelect(8,'channel'),channel_types:[ChannelType.GuildVoice]},action==='setup'?'Use an empty channel; its permissions will be replaced.':'Select a currently tracked display.');
+ if(action==='stop')return {title:'Stop stat updates',custom_id:'statsui:submit:stop',components:[channel]};
+ return {title:'Setup stat channel',custom_id:'statsui:submit:setup',components:[
+  channel,statLabel('Verified role',statSelect(6,'verified')),
+  statLabel('Metric',{...statSelect(3,'metric'),options:Object.entries(names).map(([value,label])=>({label,value}))}),
+  statLabel('Role to count',statSelect(6,'role',false),'Only for the Members with a role metric.'),
+  statLabel('Name format',{type:4,custom_id:'format',style:2,required:true,min_length:1,max_length:91,placeholder:'Verified\n│\n👥\nmembers'},'One per line: label, divider, prefix, suffix. Only the label is required.')
+ ]};
+}
+export function statModalOptions(data){
+ const rows=Object.fromEntries((data.components??[]).map(row=>{const c=row.component??row.components?.[0];return [c?.custom_id,c];}));
+ const options=['channel','verified','metric','role'].flatMap(name=>rows[name]?.values?.[0]?[{name,value:rows[name].values[0]}]:[]);
+ if(rows.format?.value!=null){
+  const [label,divider,before,after,...extra]=String(rows.format.value).replace(/\r/g,'').split('\n');
+  if(extra.some(x=>x.trim())||[label,divider,before,after].some((x,n)=>clean(x).length>[40,8,20,20][n]))return null;
+  options.push(...Object.entries({label,divider,before,after}).filter(([,value])=>value!==undefined).map(([name,value])=>({name,value})));
+ }
+ return options;
 }

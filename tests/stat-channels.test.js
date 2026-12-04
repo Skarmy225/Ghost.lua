@@ -35,3 +35,14 @@ test('owner setup patches only the existing voice channel and persists the displ
   assert.match(patches[1][1].content,/Tracking in/);
  }finally{store.save=original;delete store.data.statChannels;}
 });
+
+test('Functions card exposes setup and returns to Functions',async()=>{
+ const {statAdminPanel,statModal,statModalOptions}=await import('../src/stat-channels.js');
+ const card=statAdminPanel();
+ assert.match(JSON.stringify(card),/Functions \/ Stat channels/);
+ assert.match(JSON.stringify(card),/admin:page:functions/);
+ const modal=statModal('setup');
+ assert.equal(modal.components.length,5);
+ assert.deepEqual(modal.components[0].component.channel_types,[2]);
+ assert.deepEqual(statModalOptions({components:[{component:{custom_id:'channel',values:['v']}},{component:{custom_id:'format',value:'Members\r\n│\r\n👥'}}]}),[{name:'channel',value:'v'},{name:'label',value:'Members'},{name:'divider',value:'│'},{name:'before',value:'👥'}]);
+});
