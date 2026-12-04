@@ -39,6 +39,11 @@ test('owner setup patches only the existing voice channel and persists the displ
 test('Functions card exposes setup and returns to Functions',async()=>{
  const {statAdminPanel,statModal,statModalOptions}=await import('../src/stat-channels.js');
  const card=statAdminPanel();
+ const buttons=card.components.flatMap(section=>section.components??[]).flatMap(row=>row.components??[]);
+ const setup=buttons.findIndex(b=>b.label==='Setup');
+ assert.ok(setup>=0);
+ assert.equal(buttons[setup].disabled,undefined);
+ assert.deepEqual(buttons[setup+1],{type:2,style:2,label:'Setup V2',custom_id:'statsui:setup-v2',disabled:true});
  assert.match(JSON.stringify(card),/Functions \/ Stat channels/);
  assert.match(JSON.stringify(card),/admin:page:functions/);
  const modal=statModal('setup');
