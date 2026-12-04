@@ -24,13 +24,23 @@ export function parseGiveaway(values){
  if(!/^\d{1,5}$/.test(String(values.minutes))||Number(values.minutes)<5||Number(values.minutes)>43200)throw Error('Duration must be 5 to 43200 minutes.');
  return {quantities,duration:Number(values.minutes)*60000};
 }
+export function parsePublishTime(value,now=Date.now()){
+ const raw=String(value).trim();let at;
+ const delay=raw.match(/^(\d{1,5})\s*(m|h|d)?$/i);
+ if(delay)at=now+Number(delay[1])*({m:60000,h:3600000,d:86400000}[(delay[2]||'m').toLowerCase()]);
+ else if(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})$/.test(raw))at=Date.parse(raw);
+ else {const local=raw.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})$/);if(local){const stamp=Date.UTC(...[Number(local[1]),Number(local[2])-1,...local.slice(3).map(Number)]),expected=local.slice(1).map(Number).join(','),fmt=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Riga',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});const matches=[2,3].map(offset=>stamp-offset*3600000).filter(t=>{const parts=Object.fromEntries(fmt.formatToParts(t).map(x=>[x.type,x.value]));return ['year','month','day','hour','minute'].map(k=>Number(parts[k])).join(',')===expected;});if(matches.length===1)at=matches[0];}}
+ if(!Number.isFinite(at)||at<now+60000||at>now+30*86400000)throw Error('Choose a time 1 minute to 30 days ahead. Use minutes, 2h, or YYYY-MM-DD HH:mm (Riga).');return at;
+}
 export function drawOrder(entries,rng=randomInt){const result=[...new Set(entries)];for(let n=result.length-1;n>0;n--){const j=rng(n+1);[result[n],result[j]]=[result[j],result[n]];}return result;}
 export function giveawayAdmin(notice='',selected){
  const s=store.data.giveawaySettings||{},g=selected&&get(selected),active=records().filter(x=>['open','drawing','publishing'].includes(x.status));
  const components=[{type:10,content:`**Giveaway channel**\n${s.channel?`<#${s.channel}>`:'Not set'} — the public giveaway message is posted here.`},row({type:8,custom_id:'giveaway:channel',channel_types:[0],min_values:1,max_values:1,placeholder:'Giveaway text channel',...(s.channel?{default_values:[{id:s.channel,type:'channel'}]}:{})}),{type:10,content:`**Required giveaway role**\n${s.role?`<@&${s.role}>`:'Not set'} — only members with this role can join. It is checked again when drawing winners.`},row({type:6,custom_id:'giveaway:role',min_values:1,max_values:1,placeholder:'Role required to join',...(s.role?{default_values:[{id:s.role,type:'role'}]}:{})}),row(button('Giveaway','create',3),{type:2,style:2,label:'Back',custom_id:'admin:page:functions'})];
- const recent=records().sort((a,b)=>b.created-a.created).slice(0,25);if(recent.length)components.push(row({type:3,custom_id:'giveaway:select',placeholder:'Manage or inspect a giveaway',options:recent.map(x=>({label:`${x.id} · ${x.status} · ${entryCount(x)} entries`,value:x.id,default:x.id===selected}))}));
- if(g){components.push({type:10,content:`**${g.id} — ${g.status}**\n${prizes(g)}\nEntries: ${entryCount(g)}${g.ends?`\nEnds: <t:${Math.floor(g.ends/1000)}:F>`:''}${g.message?`\n[Open giveaway](https://discord.com/channels/${config.guildId}/${g.channel}/${g.message})`:''}${g.lastError?'\n⚠️ Update failed. The bot will retry; no extra winners are drawn.':''}`});if(g.status==='open')components.push(row(button('Cancel giveaway',`cancel:${g.id}`,4)));if(g.status==='publishing')components.push(row(button('Recover posted panel',`recover:${g.id}`,1),button('Cancel giveaway',`cancel:${g.id}`,4)));}
- return adminCard({title:'Functions / Giveaways',description:`Choose the destination and required role, then create a giveaway. Starter, Pro and Lifetime quantities are independent. Winners are drawn automatically; one prize per member.\nActive giveaways: ${active.length}/5${notice?'\n\n'+notice:''}`,color:0xd7263d,components});
+ const recent=records().sort((a,b)=>Number(['draft','scheduled','open','drawing','publishing','deleting'].includes(b.status))-Number(['draft','scheduled','open','drawing','publishing','deleting'].includes(a.status))||b.created-a.created).slice(0,25);if(recent.length)components.push(row({type:3,custom_id:'giveaway:select',placeholder:'Manage or inspect a giveaway',options:recent.map(x=>({label:`${x.id} · ${x.status} · ${entryCount(x)} entries`,value:x.id,default:x.id===selected}))}));
+ if(g){components.push({type:10,content:`**${g.id} ? ${g.status}**\n${prizes(g)}\nDuration: ${(g.duration||Math.round((g.ends-g.created)/60000)*60000)/60000} minutes\nEntries: ${entryCount(g)}${g.publishAt?`\nPublishes: <t:${Math.floor(g.publishAt/1000)}:F> (<t:${Math.floor(g.publishAt/1000)}:R>)`:''}${g.ends?`\nEnds: <t:${Math.floor(g.ends/1000)}:F>`:''}${g.message?`\n[Open giveaway](https://discord.com/channels/${config.guildId}/${g.channel}/${g.message})`:''}${g.lastError?'\n?? An update failed. Retry or check bot permissions.':''}`});
+ const controls=[];if(['draft','scheduled'].includes(g.status))controls.push(button('Publish now',`publish:${g.id}`,3),button('Set publish time',`schedule:${g.id}`,1));if(g.status==='open')controls.push(button('Draw winners early',`early:${g.id}`,1),button('Cancel giveaway',`cancel:${g.id}`,4));if(g.status==='publishing')controls.push(button('Recover posted panel',`recover:${g.id}`,1));if(g.status!=='deleting')controls.push(button('Delete giveaway',`delete:${g.id}`,4));if(controls.length)components.push(row(...controls));}
+
+ return adminCard({title:'Functions / Giveaways',description:`The Giveaway button saves a draft. Select a saved giveaway to publish now, schedule it, delete it or draw early. Starter, Pro and Lifetime quantities are independent. Winners are drawn automatically; one prize per member.\nActive giveaways: ${active.length}/5${notice?'\n\n'+notice:''}`,color:0xd7263d,components});
 }
 export function giveawayPanel(g){
  const open=g.status==='open',ended=g.status==='ended',winners=g.winners||[];
@@ -51,6 +61,17 @@ const finish=(rest,i,content)=>rest.patch(Routes.webhookMessage(config.appId,i.t
 const update=(rest,i,notice='',selected)=>rest.patch(Routes.webhookMessage(config.appId,i.token),{body:giveawayAdmin(notice,selected)});
 async function repaint(rest,g){if(g.message)await rest.patch(Routes.channelMessage(g.channel,g.message),{body:giveawayPanel(g)});g.dirty=false;g.lastPaint=Date.now();delete g.lastError;}
 async function recover(rest,g){const messages=await rest.get(Routes.channelMessages(g.channel),{query:new URLSearchParams({limit:'100'})});const found=messages.filter(m=>m.author?.id===config.appId&&m.components?.some(r=>r.components?.some(b=>b.custom_id===`giveaway:join:${g.id}`)));if(found.length!==1)throw Error('Cannot safely locate a unique posted giveaway. Cancel this draft before creating another.');g.message=found[0].id;g.status='open';await store.save();}
+async function publishGiveaway(rest,g){
+ if(!['draft','scheduled'].includes(g.status))throw Error('This giveaway has already been published.');
+ if(records().filter(x=>['open','drawing','publishing'].includes(x.status)).length>=5)throw Error('At most 5 giveaways can run at once.');
+ await validateSetup(rest,g);const old={...g};g.status='publishing';g.ends=Date.now()+g.duration;delete g.publishAt;try{await store.save();}catch(e){Object.assign(g,old);throw e;}
+ const message=await rest.post(Routes.channelMessages(g.channel),{body:giveawayPanel({...g,status:'open'})});g.message=message.id;g.status='open';await store.save();
+}
+async function deleteGiveaway(rest,g){
+ if(!g.message&&g.wasPublishing){const messages=await rest.get(Routes.channelMessages(g.channel),{query:new URLSearchParams({limit:'100'})});const found=messages.filter(m=>m.author?.id===config.appId&&m.components?.some(r=>r.components?.some(b=>b.custom_id===`giveaway:join:${g.id}`)));if(found.length>1)throw Error('Multiple giveaway messages found; check this channel.');if(found.length)g.message=found[0].id;}
+ if(g.message){try{const m=await rest.get(Routes.channelMessage(g.channel,g.message));if(m.author?.id!==config.appId)throw Error('Giveaway message ownership mismatch');await rest.delete(Routes.channelMessage(g.channel,g.message));}catch(e){if(e.status!==404)throw e;}}
+ delete store.data.giveaways[g.id];try{await store.save();}catch(e){store.data.giveaways[g.id]=g;throw e;}
+}
 export async function finishGiveaway(rest,g,rng=randomInt){
  if(g.status==='open'){if(g.ends>Date.now())return;g.status='drawing';g.drawCandidates=drawOrder(g.entries,rng);g.drawCursor=0;g.winners=[];g.drawSlots=['lifetime','pro','starter'].flatMap(plan=>Array(g.quantities[plan]).fill(plan));await store.save();}
  if(g.status!=='drawing')return;
@@ -60,7 +81,7 @@ export async function finishGiveaway(rest,g,rng=randomInt){
  }
  if(g.winners.length>=g.drawSlots.length||g.drawCursor>=g.drawCandidates.length){g.status='ended';g.ended=Date.now();g.dirty=true;try{await store.save();}catch(e){g.status='drawing';g.dirty=false;throw e;}g.entryCount=g.entries.length;g.entries=[];delete g.drawCandidates;delete g.drawSlots;delete g.drawCursor;await repaint(rest,g);await store.save();}else await store.save();
 }
-export async function tickGiveaways(rest){if(stopped||tickBusy)return;tickBusy=true;try{await serial(async()=>{for(const g of records()){try{if(g.status==='publishing'){await recover(rest,g);}if(g.status==='drawing'||g.status==='open'&&g.ends<=Date.now())await finishGiveaway(rest,g);if(g.message&&(g.dirty||g.lastError)&&Date.now()-(g.lastPaint||0)>10000){await repaint(rest,g);await store.save();}}catch(e){g.lastError=true;safeLog('[giveaway-worker]',e);}}});}finally{tickBusy=false;}}
+export async function tickGiveaways(rest){if(stopped||tickBusy)return;tickBusy=true;try{await serial(async()=>{for(const g of records()){try{if(['cancelled','deleting'].includes(g.status)){g.status='deleting';await deleteGiveaway(rest,g);continue;}if(g.status==='scheduled'&&g.publishAt<=Date.now()){if(records().filter(x=>['open','drawing','publishing'].includes(x.status)).length>=5)continue;await publishGiveaway(rest,g);}if(g.status==='publishing'){await recover(rest,g);}if(g.status==='drawing'||g.status==='open'&&g.ends<=Date.now())await finishGiveaway(rest,g);if(g.message&&(g.dirty||g.lastError)&&Date.now()-(g.lastPaint||0)>10000){await repaint(rest,g);await store.save();}}catch(e){g.lastError=true;safeLog('[giveaway-worker]',e);}}});}finally{tickBusy=false;}}
 export function startGiveaways(rest){stopped=false;timer=setInterval(()=>void tickGiveaways(rest).catch(e=>safeLog('[giveaway-tick]',e)),15000);timer.unref();}
 export async function stopGiveaways(){stopped=true;clearInterval(timer);await queue;}
 export async function handleGiveaway(rest,i,services={}){
@@ -85,6 +106,12 @@ export async function handleGiveaway(rest,i,services={}){
   });}catch(e){safeLog('[giveaway-entry]',e);await finish(rest,i,'Could not complete this action. Please retry; your prize will not be duplicated.');}return true;
  }
  if(!isOwner(actor)){await reply(rest,i,'Only the bot owner can manage giveaways.');return true;}
+ if(verb==='schedule'){
+ const g=get(id);if(!g||!['draft','scheduled'].includes(g.status)){await reply(rest,i,'Only unpublished giveaways can be scheduled.');return true;}
+ for(const [key,f]of forms)if(f.expires<Date.now())forms.delete(key);if(forms.size>=50){await reply(rest,i,'Too many forms are open. Try again shortly.');return true;}
+ const nonce=randomBytes(12).toString('hex');forms.set(nonce,{actor,channel:i.channel_id,message:i.message?.id,expires:Date.now()+300000,giveaway:id});
+ await rest.post(Routes.interactionCallback(i.id,i.token),{body:{type:9,data:{custom_id:'giveaway:schedule-form:'+nonce,title:'Schedule giveaway (Riga time)',components:[{type:18,label:'Delay or publish date/time',description:'30 = 30 minutes; 2h; or 2026-12-05 18:00 (Riga). Up to 30 days ahead.',component:{type:4,custom_id:'when',style:1,required:true,max_length:40}}]}}});return true;
+ }
  if(verb==='create'){
   if(!store.data.giveawaySettings?.channel||!store.data.giveawaySettings?.role){await reply(rest,i,'Select the giveaway channel and role first.');return true;}
   for(const [key,f]of forms)if(f.expires<Date.now())forms.delete(key);if(forms.size>=50){await reply(rest,i,'Too many forms are open. Try again shortly.');return true;}
@@ -101,17 +128,20 @@ export async function handleGiveaway(rest,i,services={}){
   }else if(verb==='form'){
    const f=forms.get(id);if(!f||f.actor!==actor||f.channel!==i.channel_id||f.message!==i.message?.id||f.expires<Date.now())throw Error('This form expired. Open Giveaway again.');forms.delete(id);
    const parsed=parseGiveaway(Object.fromEntries(['starter','pro','lifetime','minutes'].map(k=>[k,field(i.data,k)]))),s=store.data.giveawaySettings;await validateSetup(rest,s);
-   if(records().length>=500)throw Error('The saved giveaway limit is reached. Contact the bot owner.');if(records().filter(x=>['open','drawing','publishing'].includes(x.status)).length>=5)throw Error('At most 5 giveaways can run at once.');
-   const nonce=randomBytes(12).toString('hex');store.data.giveawayDrafts??={};for(const [key,d]of Object.entries(store.data.giveawayDrafts))if(d.expires<Date.now()||d.actor===actor)delete store.data.giveawayDrafts[key];store.data.giveawayDrafts[nonce]={actor,adminChannel:i.channel_id,adminMessage:i.message.id,expires:Date.now()+300000,...parsed,...s};await store.save();
-   await rest.patch(Routes.webhookMessage(config.appId,i.token),{body:adminCard({title:'Preview giveaway',description:`${prizes(parsed)}\n\nChannel: <#${s.channel}>\nRequired role: <@&${s.role}>\nDuration: ${parsed.duration/60000} minutes\nOne prize per winner. Keys are claimed privately.\nNothing is posted until you press Publish giveaway.`,components:[row(button('Publish giveaway','publish:'+nonce,3),button('Cancel','home'))]})});return;
+   if(records().length>=500)throw Error('The saved giveaway limit is reached. Delete an old giveaway first.');
+   const ref=randomBytes(8).toString('hex'),g={id:ref,channel:s.channel,role:s.role,...parsed,created:Date.now(),status:'draft',entries:[],creator:actor};store.data.giveaways[ref]=g;try{await store.save();}catch(e){delete store.data.giveaways[ref];throw e;}selected=ref;notice='Draft saved. Publish now or set a publish time below; nothing has been posted.';
   }else if(verb==='publish'){
-   const d=store.data.giveawayDrafts?.[id];if(!d||d.actor!==actor||d.adminChannel!==i.channel_id||d.adminMessage!==i.message?.id||d.expires<Date.now())throw Error('This preview expired or was already published.');await validateSetup(rest,d);if(records().length>=500)throw Error('The saved giveaway limit is reached. Contact the bot owner.');if(records().filter(x=>['open','drawing','publishing'].includes(x.status)).length>=5)throw Error('At most 5 giveaways can run at once.');
-   const ref=randomBytes(8).toString('hex'),g={id:ref,channel:d.channel,role:d.role,quantities:d.quantities,created:Date.now(),ends:Date.now()+d.duration,status:'publishing',entries:[],creator:actor};store.data.giveaways[ref]=g;delete store.data.giveawayDrafts[id];await store.save();
-   const message=await rest.post(Routes.channelMessages(g.channel),{body:giveawayPanel({...g,status:'open'})});g.message=message.id;g.status='open';await store.save();selected=ref;notice='Giveaway published. Winners will be drawn automatically.';
+   const g=get(id);if(!g)throw Error('Select a saved giveaway.');await publishGiveaway(rest,g);selected=id;notice='Giveaway published. Its duration starts now.';
+  }else if(verb==='schedule-form'){
+   const f=forms.get(id);if(!f||f.actor!==actor||f.channel!==i.channel_id||f.message!==i.message?.id||f.expires<Date.now()||!f.giveaway)throw Error('This schedule form expired.');forms.delete(id);const g=get(f.giveaway);if(!g||!['draft','scheduled'].includes(g.status))throw Error('This giveaway has already been published.');const publishAt=parsePublishTime(field(i.data,'when'));const old={status:g.status,publishAt:g.publishAt};g.status='scheduled';g.publishAt=publishAt;try{await store.save();}catch(e){Object.assign(g,old);throw e;}selected=g.id;notice='Publication scheduled. The giveaway duration starts when it is posted.';
   }else if(verb==='select'){selected=i.data.values?.[0];}
-  else if(verb==='cancel'){
-   const g=get(id);if(!g||!['open','publishing'].includes(g.status))throw Error('This giveaway cannot be cancelled.');await rest.patch(Routes.webhookMessage(config.appId,i.token),{body:adminCard({title:'Cancel giveaway?',description:'Cancel this giveaway without drawing winners or issuing prizes?',components:[row(button('Yes, cancel','cancel-yes:'+id,4),button('Back','home'))]})});return;
-  }else if(verb==='cancel-yes'){const g=get(id);if(!g||!['open','publishing'].includes(g.status))throw Error('This giveaway cannot be cancelled.');g.status='cancelled';g.entryCount=g.entries.length;g.entries=[];g.dirty=true;await store.save();await repaint(rest,g);selected=id;notice='Giveaway cancelled.';}
+  else if(['cancel','delete','early'].includes(verb)){
+   const g=get(id);if(!g||g.status==='deleting'||verb==='early'&&g.status!=='open'||verb==='cancel'&&!['open','publishing'].includes(g.status))throw Error('This action is not available.');const label=verb==='early'?'Draw winners now?':'Delete giveaway?';await rest.patch(Routes.webhookMessage(config.appId,i.token),{body:adminCard({title:label,description:verb==='early'?'Close entries and randomly draw winners immediately?':'Remove this saved giveaway and its channel message? Any keys already claimed remain valid. Unclaimed prizes will no longer be accessible.',components:[row(button(verb==='early'?'Yes, draw now':'Yes, delete',`${verb}-yes:${id}`,4),button('Back','select-one:'+id))]})});return;
+  }else if(['cancel-yes','delete-yes'].includes(verb)){
+   const g=get(id);if(!g)throw Error('This giveaway no longer exists.');g.wasPublishing=g.status==='publishing';g.status='deleting';await store.save();await deleteGiveaway(rest,g);notice='Giveaway and its posted message deleted.';
+  }else if(verb==='early-yes'){
+   const g=get(id);if(!g||g.status!=='open')throw Error('This giveaway is not open.');const old=g.ends;g.ends=Date.now();try{await store.save();}catch(e){g.ends=old;throw e;}await finishGiveaway(rest,g);selected=id;notice='Entries closed. Drawing winners now.';
+  }else if(verb==='select-one'){selected=id;}
   else if(verb==='recover'){const g=get(id);if(!g||g.status!=='publishing')throw Error('No interrupted publication to recover.');await recover(rest,g);selected=id;notice='Existing giveaway panel recovered.';}
   else if(verb!=='home')throw Error('Unknown giveaway action.');
   await update(rest,i,notice,selected);
