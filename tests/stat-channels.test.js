@@ -46,3 +46,15 @@ test('Functions card exposes setup and returns to Functions',async()=>{
  assert.deepEqual(modal.components[0].component.channel_types,[2]);
  assert.deepEqual(statModalOptions({components:[{component:{custom_id:'channel',values:['v']}},{component:{custom_id:'format',value:'Members\r\n│\r\n👥'}}]}),[{name:'channel',value:'v'},{name:'label',value:'Members'},{name:'divider',value:'│'},{name:'before',value:'👥'}]);
 });
+
+test('templates preserve spacing and replace only a single standalone zero',async()=>{
+ const {validStatTemplate,statModalOptions}=await import('../src/stat-channels.js');
+ const entry={template:validStatTemplate('2026 │ (0)  members')};
+ assert.equal(statName(entry,128),'2026 │ (128)  members');
+ assert.equal(statName(entry,0),'2026 │ (0)  members');
+ assert.equal(validStatTemplate('2026 members'),null);
+ assert.equal(validStatTemplate('0 and 0'),null);
+ assert.equal(validStatTemplate('Members\n0'),null);
+ assert.deepEqual(statModalOptions({components:[{component:{custom_id:'template',value:'Verified │ (0)'}}]}),[{name:'template',value:'Verified │ (0)'}]);
+ assert.equal(statModalOptions({components:[{component:{custom_id:'template',value:'Missing number'}}]}),null);
+});

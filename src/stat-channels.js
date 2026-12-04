@@ -9,7 +9,7 @@ const needsMembers=new Set(['role','people','bots']);
 const str=(name,description,max_length,required=false)=>({type:3,name,description,max_length,required});
 const voice={type:7,name:'channel',description:'Existing empty voice channel',channel_types:[ChannelType.GuildVoice],required:true};
 export const statChannelCommand={name:'statchannel',description:'Manage display-only voice channels',type:1,contexts:[0],default_member_permissions:'0',options:[
- {type:1,name:'setup',description:'Replace channel overwrites with verified-only display access',options:[voice,{type:8,name:'verified',description:'Role allowed to see the channel',required:true},{type:3,name:'metric',description:'What to track',required:true,choices:Object.entries(names).map(([value,name])=>({name,value}))},str('label','Text before the divider',40,true),{type:8,name:'role',description:'Role to count for Members with a role'},str('divider','Divider; defaults to │',8),str('before','Text or emoji before the value',20),str('after','Text or emoji after the value',20)]},
+ {type:1,name:'setup',description:'Replace channel overwrites with verified-only display access',options:[voice,{type:8,name:'verified',description:'Role allowed to see the channel',required:true},{type:3,name:'metric',description:'What to track',required:true,choices:Object.entries(names).map(([value,name])=>({name,value}))},str('template','One line; use 0 for the value, e.g. Verified | (0)',85,true),{type:8,name:'role',description:'Role to count for Members with a role'}]},
  {type:1,name:'list',description:'List configured stat channels'},
  {type:1,name:'stop',description:'Stop updates without changing the channel or its permissions',options:[voice]}
 ]};
@@ -20,8 +20,15 @@ export function statOverwrites(guild,viewer,bot){
  const row=(id,type,allow,deny)=>({id,type,allow:String(allow),deny:String(deny)});
  return [row(guild,0,0n,forbid|P.ViewChannel),row(viewer,0,P.ViewChannel,forbid),row(bot,1,P.ViewChannel|P.ManageChannels|P.ManageRoles,forbid)];
 }
+const valueSlot = /(?<!\p{N})0(?!\p{N})/u;
+export function validStatTemplate(raw){
+ if(typeof raw!=='string'||/[\r\n]/u.test(raw))return null;
+ const template=clean(raw);
+ if(template.length>85||Array.from(template.matchAll(new RegExp(valueSlot.source,'gu'))).length!==1)return null;
+ return template;
+}
 export function statName(entry,value){
- const text=[entry.label,entry.divider,entry.before,value,entry.after].map(clean).filter(Boolean).join(' ');
+ const text=entry.template ? entry.template.replace(valueSlot,()=>clean(value)) : [entry.label,entry.divider,entry.before,value,entry.after].map(clean).filter(Boolean).join(' ');
  let name='';
  for(const {segment} of new Intl.Segmenter().segment(text)){if(name.length+segment.length>100)break;name+=segment;}
  return name.trimEnd();
@@ -100,7 +107,7 @@ export async function handleStatChannel(rest,i){
  }
  if(ui){
   const action=i.data.custom_id.split(':')[2], options=statModalOptions(i.data);
-  if(!['setup','stop'].includes(action)||!options){await rest.post(callback,{body:{type:4,data:{...message('Check the name format: label up to 40 characters, divider up to 8, and prefix and suffix up to 20 each.'),flags:64}}});return true;}
+  if(!['setup','stop'].includes(action)||!options){await rest.post(callback,{body:{type:4,data:{...message('Use one line (up to 85 characters) with exactly one standalone 0 for the value.'),flags:64}}});return true;}
   i={...i,data:{options:[{name:action,options}]}};
  }
  await rest.post(callback,{body:{type:5,data:{flags:64}}});
@@ -109,11 +116,13 @@ export async function handleStatChannel(rest,i){
   const sub=i.data.options?.[0], opts=Object.fromEntries((sub?.options??[]).map(o=>[o.name,o.value]));
   const entries=store.data.statChannels??[];
   if(sub?.name==='list'){
-   await reply(entries.map(e=>'<#'+e.channelId+'> · '+e.label+' ('+names[e.metric]+')').join('\n').slice(0,1950)||'No stat channels are configured.');
+   await reply(entries.map(e=>'<#'+e.channelId+'> · '+(e.template??e.label)+' ('+names[e.metric]+')').join('\n').slice(0,1950)||'No stat channels are configured.');
    return;
   }
   if(sub?.name==='stop'){store.data.statChannels=entries.filter(e=>e.channelId!==opts.channel);try{await store.save();}catch(e){store.data.statChannels=entries;throw e;}await reply('Updates stopped. Name and permissions were not changed.');return;}
-  if(sub?.name!=='setup'||!Object.hasOwn(names,opts.metric)||!clean(opts.label)||opts.verified===config.guildId){await reply('Choose a voice channel, a verified role, a metric and a label.');return;}
+  const template=opts.template===undefined?null:validStatTemplate(opts.template);
+  if(opts.template!==undefined&&!template){await reply('Use one line with exactly one standalone 0 for the value, for example: Verified | (0).');return;}
+  if(sub?.name!=='setup'||!Object.hasOwn(names,opts.metric)||(!template&&!clean(opts.label))||opts.verified===config.guildId){await reply('Choose a voice channel, a verified role, a metric and a label.');return;}
   if((opts.metric==='role')!==Boolean(opts.role)){await reply('Select a role to count only for the role metric.');return;}
   if(needsMembers.has(opts.metric)&&process.env.STAT_CHANNELS_MEMBER_LIST!=='true'){await reply('Enable Server Members Intent and STAT_CHANNELS_MEMBER_LIST=true for this metric.');return;}
   if(!entries.some(e=>e.channelId===opts.channel)&&entries.length>=12){await reply('There can be at most 12 stat channels.');return;}
@@ -121,7 +130,7 @@ export async function handleStatChannel(rest,i){
   const channelRoles=await read.roles();
   if(!channelRoles.some(r=>r.id===opts.verified)||opts.role&&!channelRoles.some(r=>r.id===opts.role)){await reply('One of the selected roles no longer exists.');return;}
   if(ch?.guild_id!==config.guildId||ch.type!==ChannelType.GuildVoice||!voicesKnown||[...voices.values()].includes(ch.id)){await reply('Select an empty voice channel in this server once the bot has loaded the voice state.');return;}
-  const entry={channelId:ch.id,viewer:opts.verified,metric:opts.metric,roleId:opts.role??null,label:clean(opts.label),divider:clean(opts.divider)||'│',before:clean(opts.before),after:clean(opts.after)};
+  const entry={channelId:ch.id,viewer:opts.verified,metric:opts.metric,roleId:opts.role??null,...(template?{template}:{}),label:clean(opts.label),divider:clean(opts.divider)||'│',before:clean(opts.before),after:clean(opts.after)};
   const name=statName(entry,await metricValue(entry,read));
   await store.save();
   if([...voices.values()].includes(ch.id)){await reply('Someone joined the channel during setup. Try again once it is empty.');return;}
@@ -156,13 +165,17 @@ export function statModal(action){
   channel,statLabel('Verified role',statSelect(6,'verified')),
   statLabel('Metric',{...statSelect(3,'metric'),options:Object.entries(names).map(([value,label])=>({label,value}))}),
   statLabel('Role to count',statSelect(6,'role',false),'Only for the Members with a role metric.'),
-  statLabel('Name format',{type:4,custom_id:'format',style:2,required:true,min_length:1,max_length:91,placeholder:'Verified\n│\n👥\nmembers'},'One per line: label, divider, prefix, suffix. Only the label is required.')
+  statLabel('Name template',{type:4,custom_id:'template',style:1,required:true,min_length:1,max_length:85,placeholder:'Verified │ (0)'},'Enter the whole name. 0 updates to the selected value.')
  ]};
 }
 export function statModalOptions(data){
  const rows=Object.fromEntries((data.components??[]).map(row=>{const c=row.component??row.components?.[0];return [c?.custom_id,c];}));
  const options=['channel','verified','metric','role'].flatMap(name=>rows[name]?.values?.[0]?[{name,value:rows[name].values[0]}]:[]);
- if(rows.format?.value!=null){
+ if(rows.template?.value!=null){
+  const template=validStatTemplate(rows.template.value);
+  if(!template)return null;
+  options.push({name:'template',value:template});
+ }else if(rows.format?.value!=null){
   const [label,divider,before,after,...extra]=String(rows.format.value).replace(/\r/g,'').split('\n');
   if(extra.some(x=>x.trim())||[label,divider,before,after].some((x,n)=>clean(x).length>[40,8,20,20][n]))return null;
   options.push(...Object.entries({label,divider,before,after}).filter(([,value])=>value!==undefined).map(([name,value])=>({name,value})));
