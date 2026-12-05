@@ -90,8 +90,20 @@ test('removal needs explicit owner confirmation and preserves uploaded rules',as
  const rest={get:read,post:async(route,req)=>{response=req.body;},patch:async()=>{},delete:async()=>{deletes++;}};
  try{
   await handleRules(rest,control('remove'));assert.equal(deletes,0);
+  const ids=walk(response.data.components).map(c=>c.custom_id).filter(Boolean);assert.equal(new Set(ids).size,ids.length);
   const confirm=walk(response.data.components).find(c=>c.custom_id?.startsWith('rules:remove-confirm:')).custom_id.slice(6);
   await handleRules(rest,control(confirm));assert.equal(deletes,1);assert.equal(store.data.serverRules.published,undefined);assert.equal(store.data.serverRules.draft.blocks[0].body,'No spam.');
+ }finally{store.save=save;delete store.data.serverRules;}
+});
+
+test('removing a manually deleted rules message clears its reference and keeps the draft',async()=>{
+ const save=store.save;store.save=async()=>{};store.data.serverRules={draft:parseRules(Buffer.from('No spam.')),channel,published:{channel,message:'published',hash:'old'}};
+ let response,deletes=0;
+ const rest={get:async()=>{throw Object.assign(new Error('Unknown Message'),{status:404});},post:async(route,req)=>{response=req.body;},patch:async()=>{},delete:async()=>{deletes++;}};
+ try{
+  await handleRules(rest,control('remove'));
+  const confirm=walk(response.data.components).find(c=>c.custom_id?.startsWith('rules:remove-confirm:')).custom_id.slice(6);
+  await handleRules(rest,control(confirm));assert.equal(deletes,0);assert.equal(store.data.serverRules.published,undefined);assert.equal(store.data.serverRules.draft.blocks[0].body,'No spam.');
  }finally{store.save=save;delete store.data.serverRules;}
 });
 

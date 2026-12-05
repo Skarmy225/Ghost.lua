@@ -131,7 +131,7 @@ export async function handleRules(rest,i){
  }
  if(action==='remove'&&i.type===3&&state().published){
   const token=session(i,'remove'),card=rulesAdmin('Remove the published message? Your uploaded rules draft will be kept.');
-  card.components[0].components.push({type:1,components:[button('Yes, remove panel',`remove-confirm:${token}`,4),button('Cancel','back')]});
+  card.components[0].components.at(-1).components=[button('Yes, remove panel',`remove-confirm:${token}`,4),button('Cancel','back')];
   await rest.post(callback,{body:{type:7,data:card}});return true;
  }
  if(action==='resolve'&&i.type===3&&state().pending){
