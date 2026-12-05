@@ -270,7 +270,7 @@ test('persistent admin starts with two coloured controls, uses static navigation
   const {adminCommand,adminPanel}=await import('../src/admin.js');assert.equal(adminCommand.name,'admin');assert.ok(!adminCommand.options);
   const home=adminPanel();assert.deepEqual(controlsOf(home).map(b=>b.label),['Bot','Functions']);assert.deepEqual(controlsOf(home).map(b=>b.style),[1,3]);assert.equal(home.flags,32768);
   const base={id:'i',token:'fake',guild_id:config.guildId,channel_id:channel,member:{user:{id:owner}}},rest={post:async()=>{}};
-  const functions=await navigate(rest,base,['Functions']);assert.deepEqual(controlsOf(functions).map(b=>b.label),['Ticket support','Verification','Stat channels','Giveaways','Back']);
+  const functions=await navigate(rest,base,['Functions']);assert.deepEqual(controlsOf(functions).map(b=>b.label),['Ticket support','Verification','Stat channels','Giveaways','Website updates','Back']);
   const support=await navigate(rest,base,['Functions','Ticket support']);assert.deepEqual(controlsOf(support).map(b=>b.label),['AI: On','Ticket setup','Ticket settings','AI setup','AI settings','Knowledge / integrations','Transcripts','Back']);
   const setup=await navigate(rest,base,['Functions','Ticket support','AI setup']);assert.deepEqual(controlsOf(setup).map(b=>b.label),['View / select','Add','Edit','Delete','Back']);
   const limits=await navigate(rest,base,['Functions','Ticket support','AI settings']);assert.equal(limits.components.length,5);assert.deepEqual(limits.components.map(c=>c.component.custom_id),['aiDailyLimit','aiMaxReplies','aiCooldownMs','aiUserDailyLimit','supportNotes']);

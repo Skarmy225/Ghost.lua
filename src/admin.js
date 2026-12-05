@@ -1,4 +1,6 @@
 import {giveawayAdmin} from './giveaway.js';
+import {presenceAdmin} from './presence.js';
+import {releaseUpdatesAdmin} from './release-updates.js';
 import {statAdminPanel} from './stat-channels.js';
 import {serverSourceDefinitions,validateServerSelections,inspectServerSources,SERVER_SCOPES,clearServerCache} from './server-context.js';
 import {adminCard} from './admin-layout.js';
@@ -40,6 +42,8 @@ const btn=(label,action,style=2)=>({type:2,style,label,custom_id:`admin:${action
 const rows=buttons=>{const out=[];for(let i=0;i<buttons.length;i+=5)out.push({type:1,components:buttons.slice(i,i+5)});return out;};
 const mention=id=>id||'Not set';
 export function adminPanel(page='home',notice=''){
+ if(page==='presence')return presenceAdmin(notice);
+ if(page==='updates')return releaseUpdatesAdmin(notice);
  if(page==='giveaways')return giveawayAdmin(notice);
  if(page==='statChannels')return statAdminPanel(notice);
  if(page==='verification')return verificationAdmin(notice);
@@ -52,12 +56,12 @@ export function adminPanel(page='home',notice=''){
   buttons=[go('Bot','bot',1),go('Functions','functions',3)];
  }else if(page==='bot'){
   title='Bot';description='Native bot options, separate from individual functions.';
-  buttons=[go('Setup','botSetup',1),btn('Settings','group:botSettings',3),{type:2,style:1,label:'Avatar and banner',custom_id:'profile:home'},go('Maintenance','maintenance'),go('Back','home')];
+  buttons=[go('Setup','botSetup',1),btn('Settings','group:botSettings',3),{type:2,style:1,label:'Avatar and banner',custom_id:'profile:home'},go('Status','presence',3),go('Maintenance','maintenance'),go('Back','home')];
  }else if(page==='botSetup'){
   title='Bot / Setup';description='General bot setup, separate from tickets and AI.';fields=[{name:'Website',value:config.siteUrl||'Not set'}];buttons=[btn('Website link','group:botSetup',1),go('Back','bot')];
  }else if(page==='functions'){
   title='Functions';description='Choose a function. Setup contains essentials; Settings opens all of its tuning parameters together.';colour=0x2ecc71;
-  buttons=[go('Ticket support','support',1),go('Verification','verification',3),go('Stat channels','statChannels',3),go('Giveaways','giveaways',3),go('Back','home')];
+  buttons=[go('Ticket support','support',1),go('Verification','verification',3),go('Stat channels','statChannels',3),go('Giveaways','giveaways',3),go('Website updates','updates',3),go('Back','home')];
  }else if(page==='support'){
   title='Functions / Ticket support';description='Tickets and their AI assistant belong to the same support function. Setup contains essentials; Settings opens the detailed parameters together.';
   fields=[{name:'Tickets',value:`Moderator role: ${mention(config.staffRole)}\nCategory: ${mention(config.ticketCategory)}\nLogs: ${mention(config.logChannel)}`,inline:true},{name:'AI assistant',value:`Function: ${config.ticketAiEnabled===false?'Off':'On'}\nKey: ${config.activeAiName||'Not configured'}\n${config.aiDailyLimit} calls/day · ${config.aiMaxReplies} replies/ticket`,inline:true}];
