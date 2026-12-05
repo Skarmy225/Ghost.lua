@@ -4,12 +4,13 @@ Updated 2026-12-05. Tasks are ordered by likely implementation size, not reduced
 
 ## First batch
 
-- Bot profile statuses: implemented; local tests passing; deployment/live check pending. `/admin → Bot → Status`: rotating messages, custom text, or no activity. No invented operational claims or user statistics.
-- Website changelog → updates channel: implemented; local tests passing; deployment/live check pending. `/admin → Functions → Website updates`: labelled channel picker, enable/pause, source check. Off until explicitly configured. First enable skips existing history. New website versions post without pings, one per five-minute cycle. Uncertain delivery pauses rather than blindly reposting.
+- Original "pretty statuses" task meant emoji/style changes to stat displays; user confirmed it was already completed. Do not redo it.
+- Extra bot profile statuses: deployed in 8b742f8; live health checked. `/admin → Bot → Status`: rotating messages, custom text, or no activity. No invented operational claims or user statistics. The user requested keeping this extra feature.
+- Website changelog → updates channel: deployed in 8b742f8; live source fetch checked; no public test announcement sent. `/admin → Functions → Website updates`: labelled channel picker, enable/pause, source check. Off until explicitly configured. First enable skips existing history. New website versions post without pings, one per five-minute cycle. Uncertain delivery pauses rather than blindly reposting.
+- Server rules styling/upload: implemented with owner-bound file upload, draft preview, explicit publish, update-in-place and confirmed removal. Accepts UTF-8 TXT/Markdown, up to 16 KB; formatted panel must fit 3,800 characters and at most 24 paragraphs/headings. Oversized content is rejected without truncation. Example only: `examples/server-rules.md`; do not publish example rules automatically. Live test/deployment result to be recorded after checks.
 
 ## Next, roughly smaller to larger
 
-1. Server rules from an uploaded file: bounded text/Markdown import, preview and owner publish/update; no automatic public posting.
 2. Combine log destinations: labelled event types and appropriate staff access; keep sensitive security data out of ordinary Discord logs.
 3. Roblox update tracker: detected client changes and timestamps; do not infer Lithium compatibility from a Roblox version change.
 4. Ticket member summary: website identity, plan, expiry and relevant support history; role-based visibility and manual refresh.
