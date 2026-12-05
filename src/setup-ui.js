@@ -43,11 +43,11 @@ export async function ticketSetupPanel(rest,notice=''){
  const components=[];
  for(const c of checks){
   components.push({type:10,content:`**${c.valid?'✅':'⚠️'} ${c.name}**\n${c.detail}`});
-  components.push({type:1,components:[{type:c.key==='staffRole'?6:8,custom_id:`admin:destination:${c.key}`,placeholder:c.name,min_values:1,max_values:1,
+  if(c.key==='ticketCategory')components.push({type:1,components:[{type:c.key==='staffRole'?6:8,custom_id:`admin:destination:${c.key}`,placeholder:c.name,min_values:1,max_values:1,
    ...(c.key==='staffRole'?{}:{channel_types:[c.key==='ticketCategory'?4:0]}),...(c.valid?{default_values:[{id:c.id,type:c.key==='staffRole'?'role':'channel'}]}:{})}]});
  }
  components.push({type:10,content:`**${botReady?'✅':'⚠️'} Bot permissions**\n${permissionDetail}`});
  if(notice)components.push({type:10,content:`**Last change**\n${notice.slice(0,1000)}`});
- components.push({type:1,components:[{type:2,style:1,label:'Refresh checks',custom_id:'admin:page:ticketSetup'},{type:2,style:2,label:'Back',custom_id:'admin:page:support'}]});
+ components.push({type:1,components:[{type:2,style:1,label:'Global setup',custom_id:'admin:page:global'},{type:2,style:1,label:'Refresh checks',custom_id:'admin:page:ticketSetup'},{type:2,style:2,label:'Back',custom_id:'admin:page:support'}]});
  return adminCard({title:'Ticket support / Setup',description:ready?'Configured. Each selection is labelled above its control.':'Select the required destinations. Labels and checks stay visible after selection.',color:ready?0x2ecc71:0xf1c40f,components});
 }

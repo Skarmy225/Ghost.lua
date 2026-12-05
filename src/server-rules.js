@@ -1,3 +1,4 @@
+import {stageAudit,unstageAudit} from './audit-log.js';
 import {randomBytes,createHash} from 'node:crypto';
 import {Routes} from '@discordjs/core';
 import {config} from './config.js';
@@ -66,7 +67,7 @@ export function rulesAdmin(notice=''){
   {type:1,components:[{type:8,custom_id:'rules:channel',placeholder:'Rules channel',channel_types:[0,5],min_values:1,max_values:1,...(saved.channel?{default_values:[{id:saved.channel,type:'channel'}]}:{})}]},
   {type:1,components:[button('Upload rules','upload',1),button('Preview / publish','preview',3,!draft),...(saved.published?[button('Remove published panel','remove',4)]:[]),...(saved.pending?[button('Resolve delivery','resolve',4)]:[]),button('Back','back')]}]});
 }
-async function save(updated){const old=store.data.serverRules;store.data.serverRules=updated;try{await store.save();}catch(e){store.data.serverRules=old;throw e;}}
+async function save(updated,audit){const old=store.data.serverRules,id=audit?stageAudit(store,{category:'admin',...audit,before:{source:old?.draft?.source??null,published:old?.published??null},after:{source:updated.draft?.source??null,published:updated.published??null}}):null;store.data.serverRules=updated;try{await store.save();}catch(e){store.data.serverRules=old;if(id)unstageAudit(store,id);throw e;}}
 function session(i,action){
  for(const [key,value]of forms)if(value.expires<Date.now())forms.delete(key);
  while(forms.size>=50)forms.delete(forms.keys().next().value);
@@ -103,7 +104,7 @@ export async function publishRules(rest,expected){
   const existing=await rest.get(Routes.channelMessage(saved.channel,saved.published.message));
   if(existing.author?.id!==config.appId)throw safeError('The stored message is not owned by Lithium. Nothing was changed.');
   await rest.patch(Routes.channelMessage(saved.channel,saved.published.message),{body});
-  saved.published.hash=saved.draft.hash;await save(saved);return;
+  saved.published.hash=saved.draft.hash;await save(saved,{action:'rules.published',actor:expected.actor});return;
  }
  const nonce='lr'+randomBytes(11).toString('hex');
  saved.pending={channel:saved.channel,hash:saved.draft.hash,nonce};await save(saved);
@@ -113,7 +114,7 @@ export async function publishRules(rest,expected){
   if([400,401,403,404].includes(e.status)){const cleared={...saved};delete cleared.pending;await save(cleared);}
   throw e;
  }
- saved.published={channel:saved.channel,message:message.id,hash:saved.draft.hash};delete saved.pending;await save(saved);
+ saved.published={channel:saved.channel,message:message.id,hash:saved.draft.hash};delete saved.pending;await save(saved,{action:'rules.published',actor:expected.actor});
 }
 export async function handleRules(rest,i){
  if(![3,5].includes(i.type)||!i.data?.custom_id?.startsWith('rules:'))return false;
@@ -148,11 +149,11 @@ export async function handleRules(rest,i){
    if(!/\.(?:txt|md|markdown)$/i.test(attachment?.filename??''))throw safeError('Upload a .txt, .md or .markdown file.');
    const draft=parseRules(await downloadAttachment(attachment,16000,{allowEphemeral:true}));
    if(form.hash!==state().draft?.hash)throw safeError('Another rules file was uploaded while this form was open. Open a new upload.');
-   draft.filename=attachment.filename.slice(0,100);await save({...state(),draft});notice='Rules styled and saved as a draft. Open Preview / publish to see the finished panel.';
+   draft.filename=attachment.filename.slice(0,100);await save({...state(),draft},{action:'rules.uploaded',actor:i.member.user.id});notice='Rules styled and saved as a draft. Open Preview / publish to see the finished panel.';
   }else if(action==='channel'&&i.type===3){
    const selected=i.data.values?.[0];await destination(rest,selected);
    if((state().published&&selected!==state().published.channel)||state().pending)throw safeError('Remove the published panel, or resolve its pending delivery, before moving channels.');
-   await save({...state(),channel:selected});notice='Rules channel saved. Nothing was posted.';
+   await save({...state(),channel:selected},{action:'rules.channel_changed',actor:i.member.user.id});notice='Rules channel saved. Nothing was posted.';
   }else if(action==='publish'&&i.type===3){form=take(i,id,'publish');await publishRules(rest,form);notice='Rules published. Future uploads can update this same message.';
   }else if(action==='reset-delivery'&&i.type===5){
    form=take(i,id,'reset-delivery');
@@ -163,7 +164,7 @@ export async function handleRules(rest,i){
    if(form.published!==saved.published?.message)throw safeError('The published panel changed. Open the action again.');
    const published=saved.published;
    try{const message=await rest.get(Routes.channelMessage(published.channel,published.message));if(message.author?.id!==config.appId)throw safeError('This message is not owned by Lithium.');await rest.delete(Routes.channelMessage(published.channel,published.message));}catch(e){if(e.status!==404)throw e;}
-   delete saved.published;await save(saved);notice='Published panel removed. Your draft is still saved.';
+   delete saved.published;await save(saved,{action:'rules.removed',actor:i.member.user.id});notice='Published panel removed. Your draft is still saved.';
   }else if(action!=='back')throw safeError('Open Server rules from /admin again.');
  });}catch(e){safeLog('[server-rules]',e);notice=e.publicMessage??'Not completed. Check the file, channel permissions or storage connection. Your previous rules are kept.';}
  const body=rulesAdmin(notice);

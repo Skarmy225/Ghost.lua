@@ -1,3 +1,4 @@
+import {stageAudit,unstageAudit} from './audit-log.js';
 import {Routes} from '@discordjs/core';
 import {config} from './config.js';
 import {store,isOwner} from './settings.js';
@@ -57,8 +58,8 @@ export async function handlePresence(rest,i){
   else if(i.type===5&&i.data.custom_id==='presence:save'){
    updated.text=validatePresenceText(i.data.components?.flatMap(c=>[c.component,...(c.components??[])]).find(c=>c?.custom_id==='text')?.value);updated.mode='custom';
   }else throw new Error('Unknown status control.');
-  const old=store.data.presence;store.data.presence=updated;
-  try{await store.save();}catch(e){store.data.presence=old;throw e;}
+  const old=store.data.presence,auditId=stageAudit(store,{category:'admin',action:'presence.changed',actor:i.member.user.id,before:old??null,after:updated});store.data.presence=updated;
+  try{await store.save();}catch(e){store.data.presence=old;unstageAudit(store,auditId);throw e;}
   await refresh();
  });notice='Saved. The profile updates within one minute.';}catch(e){safeLog('[presence-settings]',e);notice='Could not apply the change. Use a short line without mentions; try again if storage is unavailable.';}
  await rest.patch(Routes.webhookMessage(config.appId,i.token),{body:presenceAdmin(notice)});return true;

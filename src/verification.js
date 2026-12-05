@@ -1,4 +1,5 @@
 import {channelPermissions} from './setup-ui.js';
+import {stageAudit,unstageAudit,recordAudit,auditId,sharedLogChannel,logNotificationsEnabled} from './audit-log.js';
 import {Routes} from '@discordjs/core';
 import {config} from './config.js';
 import {store,isOwner} from './settings.js';
@@ -9,7 +10,7 @@ import {SUPPORT_PROJECT} from './account.js';
 import {verificationDefaults,securityChecks,policyHash,makeChallenge,validateVerifiedRole,validateApproval} from './verification-core.js';
 
 export const panelCommand={name:'panel',description:'Post a Lithium panel',type:1,default_member_permissions:'0',contexts:[0],options:[{type:3,name:'type',description:'Which panel to place in this channel',required:true,choices:[{name:'Tickets',value:'tickets'},{name:'Verification',value:'verification'}]}]};
-export const verificationPolicy=()=>({...verificationDefaults,...store.data.verification});
+export const verificationPolicy=()=>({...verificationDefaults,...store.data.verification,...(store.data.globalSetup?.verifiedRole?{role:store.data.globalSetup.verifiedRole}:{})});
 let changes=Promise.resolve(),timer,busy=false,stopped=true,lastAttempt=new Map();
 let backendState='Not checked',backendCache,logAt=0,reconcileAt=0,memberCursor='',jobRetries=new Map(),logBusy=false,reconcileBusy=false;
 export async function verificationRequest(action,payload={},fetcher=fetch){
@@ -22,10 +23,22 @@ async function roleCheck(rest,p){return validateVerifiedRole(await rest.get(Rout
 async function checkBackend(p){const hash=policyHash(p);if(backendCache?.hash===hash&&backendCache.until>Date.now())return backendCache.data;const data=await verificationRequest('status',{policy:p,policy_hash:policyHash(p)});if(data.ready!==true||data.policy_hash!==policyHash(p))throw new Error('Website security checks not ready');backendState='Connected; policy accepted';backendCache={hash,data,until:Date.now()+60000};return data;}
 const button=(label,id,style=2)=>({type:2,style,label,custom_id:`verification:${id}`});
 export function verificationAdmin(notice=''){
- const p=verificationPolicy(),log=store.data.verificationLogChannel||config.logChannel;return adminCard({title:'Functions / Verification',description:'Verify through your existing Lithium website account. Discord access is determined by the selected role. Enabled security checks must return a trusted result; unavailable checks never pass.',color:p.enabled?0x2ecc71:0xe67e22,fields:[{name:'Setup',value:`Verified role: ${p.role?`<@&${p.role}>`:'NOT SET'}\nWebsite: ${config.siteUrl}/verify.html\nBackend: ${backendState}\n${notice}`},{name:'Security',value:'Account linking and one-use 10-minute challenges are always required. Up to 3 verified members per network; 5 attempts per network per UTC day. Cookies are not used. No automatic bans. Existing verified members keep their roles.'}],components:[{type:1,components:[button(p.enabled?'Verification: On':'Verification: Off','toggle:enabled',p.enabled?3:4),button('Check readiness','check',1),{type:2,style:2,label:'Back',custom_id:'admin:page:functions'}]},{type:10,content:'**Verified member role**\nSelect the normal access role. Staff/admin/managed roles are rejected.'},{type:1,components:[{type:6,custom_id:'verification:role',min_values:1,max_values:1,placeholder:'Role given after website verification',...(p.role?{default_values:[{id:p.role,type:'role'}]}:{})}]},{type:10,content:`**Private verification logs**\n${log?`<#${log}>`:'NOT SET'} - results and reasons; no raw IPs or credentials.`},{type:1,components:[{type:8,custom_id:'verification:logs',channel_types:[0],min_values:1,max_values:1,placeholder:'Verification results and reasons',...(log?{default_values:[{id:log,type:'channel'}]}:{})}]},...[Object.entries(securityChecks).slice(0,3),Object.entries(securityChecks).slice(3)].map(entries=>({type:1,components:entries.map(([key,label])=>button(`${label}: ${p[key]?'On':'Off'}`,`toggle:${key}`,p[key]?3:4))}))]});
+ const p=verificationPolicy();return adminCard({title:'Functions / Verification',description:'Verify through your existing Lithium website account. Discord access is determined by the selected role. Enabled security checks must return a trusted result; unavailable checks never pass.',color:p.enabled?0x2ecc71:0xe67e22,fields:[{name:'Setup',value:`Verified role: ${p.role?`<@&${p.role}>`:'NOT SET'}\nWebsite: ${config.siteUrl}/verify.html\nBackend: ${backendState}\n${notice}`},{name:'Security',value:'Account linking and one-use 10-minute challenges are always required. Up to 3 verified members per network; 5 attempts per network per UTC day. Cookies are not used. No automatic bans. Existing verified members keep their roles.'}],components:[{type:1,components:[button(p.enabled?'Verification: On':'Verification: Off','toggle:enabled',p.enabled?3:4),button('Check readiness','check',1),{type:2,style:2,label:'Back',custom_id:'admin:page:functions'}]},{type:1,components:[{type:2,style:1,label:'Global setup',custom_id:'admin:page:global'}]},...[Object.entries(securityChecks).slice(0,3),Object.entries(securityChecks).slice(3)].map(entries=>({type:1,components:entries.map(([key,label])=>button(`${label}: ${p[key]?'On':'Off'}`,`toggle:${key}`,p[key]?3:4))}))]});
 }
 export function verificationPanel(){return {embeds:[{title:'Verify your account',description:'Connect your Discord account on the Lithium website to unlock the server. Already have a Lithium account? Sign in to that account and link Discord there.',color:config.brandColor}],components:[{type:1,components:[button('Verify with Lithium','start',3)]}],allowed_mentions:{parse:[]}};}
-async function savePolicy(rest,change){const work=changes.then(async()=>{const old=store.data.verification,p={...verificationPolicy(),...change};if(p.role)await roleCheck(rest,p);if(p.enabled)await checkBackend(p);store.data.verification=p;try{await store.save();}catch(e){store.data.verification=old;throw e;}backendState=p.enabled?'Connected; policy accepted':'Disabled; check readiness before enabling';});changes=work.catch(()=>{});return work;}
+async function savePolicy(rest,change,actor=config.appId){
+ const work=changes.then(async()=>{
+  const old=store.data.verification,oldGlobal=structuredClone(store.data.globalSetup),oldViewer=store.data.statChannelViewer,p={...verificationPolicy(),...change};
+  if(p.role)await roleCheck(rest,p);if(p.enabled)await checkBackend(p);
+  const id=stageAudit(store,{category:'admin',action:'verification.policy_changed',actor,before:verificationPolicy(),after:p});
+  store.data.verification=p;
+  if(change.role){store.data.globalSetup={...store.data.globalSetup,verifiedRole:p.role};delete store.data.globalSetup.roleConflict;store.data.statChannelViewer=p.role;}
+  try{await store.save();}catch(e){store.data.verification=old;store.data.globalSetup=oldGlobal;store.data.statChannelViewer=oldViewer;unstageAudit(store,id);throw e;}
+  backendState=p.enabled?'Connected; policy accepted':'Disabled; check readiness before enabling';
+ });changes=work.catch(()=>{});return work;
+}
+export const saveGlobalVerifiedRole=(rest,role,actor)=>savePolicy(rest,{role},actor);
+
 const respond=(rest,i,content,components=[])=>rest.post(Routes.interactionCallback(i.id,i.token),{body:{type:4,data:{content,components,flags:64,allowed_mentions:{parse:[]}}}});
 export async function handleVerification(rest,i){
  const post=i.type===2&&i.data?.name==='panel'&&i.data.options?.find(o=>o.name==='type')?.value==='verification';
@@ -45,7 +58,7 @@ export async function handleVerification(rest,i){
  }
  if(!isOwner(i.member.user.id)){await respond(rest,i,'Only the bot owner can manage verification.');return true;}
  await rest.post(Routes.interactionCallback(i.id,i.token),{body:{type:6}});let notice='';
- try{if(id==='verification:logs'){const selected=i.data.values?.[0];await validateLogChannel(rest,selected);store.data.verificationLogChannel=selected;await store.save();notice='Verification log channel saved.';}else if(id==='verification:role'){if(i.data.values?.length!==1)throw new Error('Select one role');await savePolicy(rest,{role:i.data.values[0]});notice='Verified role saved.';}else if(id==='verification:check'){const p=verificationPolicy();await roleCheck(rest,p);await checkBackend(p);notice='Role and website backend ready.';}else if(id.startsWith('verification:toggle:')){const key=id.split(':')[2];if(key!=='enabled'&&!Object.hasOwn(securityChecks,key))throw new Error('Invalid setting');await savePolicy(rest,{[key]:!verificationPolicy()[key]});notice='Setting saved.';}}
+ try{if(['verification:logs','verification:role'].includes(id)){notice='Shared roles and log destinations are managed in Bot / Global setup.';}else if(id==='verification:check'){const p=verificationPolicy();await roleCheck(rest,p);await checkBackend(p);notice='Role and website backend ready.';}else if(id.startsWith('verification:toggle:')){const key=id.split(':')[2];if(key!=='enabled'&&!Object.hasOwn(securityChecks,key))throw new Error('Invalid setting');await savePolicy(rest,{[key]:!verificationPolicy()[key]},i.member.user.id);notice='Setting saved.';}}
  catch(e){safeLog('[verification-setup]',e);notice='Not changed / not ready. Check the role hierarchy and website handoff. Enabled network checks require a connected server-side provider.';backendState='Not ready';}
  await rest.patch(Routes.webhookMessage(config.appId,i.token),{body:verificationAdmin(notice)});return true;
 }
@@ -79,9 +92,16 @@ export function verificationLogMessage(event){
  return {content:event.outcome==='verified'?`\u2705 ${member} was verified and server channels were unlocked.`:`\u274c ${member} failed verification: ${reasons.join('; ')||'security checks did not pass'}.`,allowed_mentions:{parse:[]}};
 }
 export async function deliverVerificationLogs(rest){
- const channel=store.data.verificationLogChannel||config.logChannel;if(!channel)return;
- await validateLogChannel(rest,channel);const data=await verificationRequest('logs');if(!Array.isArray(data.events)||data.events.length>25)throw new Error('Invalid audit batch');
- for(const event of data.events){if(!/^\d{1,20}$/.test(String(event.id)))continue;const message=verificationLogMessage(event);if(message)await rest.post(Routes.channelMessages(channel),{body:message});await verificationRequest('logs-ack',{event_id:String(event.id)});}
+ const channel=sharedLogChannel(store),notify=logNotificationsEnabled(store,'verification');
+ if(channel&&notify)await validateLogChannel(rest,channel);
+ const data=await verificationRequest('logs');if(!Array.isArray(data.events)||data.events.length>25)throw new Error('Invalid audit batch');
+ for(const event of data.events){
+  if(!/^\d{1,20}$/.test(String(event.id)))continue;
+  const message=verificationLogMessage(event);
+  await recordAudit({event_id:auditId('verification:'+config.guildId+':'+event.id),category:'verification',action:'verification.'+(['verified','blocked','failed','review'].includes(event.outcome)?event.outcome:'observed'),target:event.discord_id,resource:String(event.id),outcome:!message?'observed':event.outcome==='verified'?'success':['blocked','review'].includes(event.outcome)?'blocked':'failed',at:Number.isFinite(Date.parse(event.created_at))?event.created_at:undefined,detail:{source_event:event.id,event:event.event??null,reasons:event.detail?.reasons??[],policy_hash:event.detail?.policy_hash??null}},{notify:false});
+  if(message&&channel&&notify)await rest.post(Routes.channelMessages(channel),{body:message});
+  await verificationRequest('logs-ack',{event_id:String(event.id)});
+ }
 }
 
 async function reconcileVerifiedMembers(rest){const result=await verificationRequest('members',{after:memberCursor});if(!Array.isArray(result.members)||result.members.length>100)throw new Error('Invalid member registry');for(const entry of result.members){if(stopped)break;if(!/^\d{17,20}$/.test(entry.discord_id)||!/^\d{17,20}$/.test(entry.role_id))continue;let absent=false;try{const m=await rest.get(Routes.guildMember(config.guildId,entry.discord_id));absent=!m.roles?.includes(entry.role_id);}catch(e){if(e.status===404)absent=true;else continue;}if(absent)await verificationRequest('sync-member',{discord_id:entry.discord_id,verified:false});}memberCursor=typeof result.next_cursor==='string'?result.next_cursor:'';}

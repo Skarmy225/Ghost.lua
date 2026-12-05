@@ -106,9 +106,10 @@ export async function handleStatChannel(rest,i){
  const callback=Routes.interactionCallback(i.id,i.token);
  const message=(content)=>({content,allowed_mentions:{parse:[]}});
  if(!isOwner(i.member?.user?.id)){await rest.post(callback,{body:{type:4,data:{...message('Only bot owners can manage stat channels.'),flags:64}}});return true;}
+ if(ui&&['statsui:viewer','statsui:submit:viewer'].includes(i.data.custom_id)){await rest.post(callback,{body:{type:4,data:{...message('The shared verified role is managed in /admin > Bot > Global setup > Shared roles.'),flags:64}}});return true;}
  if(ui&&i.type===3){
   const action=i.data.custom_id.split(':')[1];
-  if(['setup','setup-v2'].includes(action)&&!store.data.statChannelViewer){await rest.post(callback,{body:{type:4,data:{...message('Save the Verified Role in Stat channels before setting up a display.'),flags:64}}});return true;}
+  if(['setup','setup-v2'].includes(action)&&!store.data.statChannelViewer){await rest.post(callback,{body:{type:4,data:{...message('Select the verified role in Global setup before setting up a display.'),flags:64}}});return true;}
   if(['setup','setup-v2','stop','viewer'].includes(action))await rest.post(callback,{body:{type:9,data:statModal(action)}});
   else await rest.post(callback,{body:{type:4,data:{...message('Open Stat channels again to continue.'),flags:64}}});
   return true;
@@ -148,11 +149,11 @@ export async function handleStatChannel(rest,i){
    return;
   }
   if(sub?.name==='stop'){store.data.statChannels=entries.filter(e=>e.channelId!==opts.channel);try{await store.save();}catch(e){store.data.statChannels=entries;throw e;}await reply('Updates stopped. Name and permissions were not changed.');return;}
-  const viewer=store.data.statChannelViewer??opts.verified; // Legacy interactions may still include a role.
+  const viewer=store.data.globalSetup?.verifiedRole||store.data.statChannelViewer;
   const template=opts.metric==='health'?validateHealthTemplate(opts.template):opts.template===undefined?null:validStatTemplate(opts.template);
   if(opts.template!==undefined&&!template){await reply('Use one line with exactly one standalone 0 for the value, for example: Verified | (0).');return;}
   if(sub?.name!=='setup'||!opts.channel||!Object.hasOwn(names,opts.metric)||(!template&&!clean(opts.label))){await reply('Choose a voice channel, metric and name template.');return;}
-  if(!viewer||viewer===config.guildId){await reply('Save the Verified Role in Stat channels first.');return;}
+  if(!viewer||viewer===config.guildId){await reply('Select the verified role in Global setup first.');return;}
   if(opts.metric==='health'&&(!ui||!opts.healthEmojis)){await reply('Open Setup V2 to configure website service status.');return;}
   if(opts.metric==='health'&&entries.some(e=>e.channelId===opts.channel&&e.metric!=='health')){await reply('This channel already tracks another metric. Choose a different channel or stop its current tracking first.');return;}
   const countedRoles=opts.metric==='role'?[...new Set(Array.isArray(opts.roles)?opts.roles:(opts.role?[opts.role]:[]))]:[];
@@ -191,7 +192,7 @@ const statSelect=(type,custom_id,required=true)=>({type,custom_id,required,min_v
 export function statAdminPanel(notice=''){
  const entries=store.data.statChannels??[];
  const summary=entries.map(e=>'<#'+e.channelId+'> · '+names[e.metric]).join('\n');
- return adminCard({title:'Functions / Stat channels',description:['Display server statistics in existing verified-only voice channels.',store.data.statChannelViewer?'**Verified Role:** <@&'+store.data.statChannelViewer+'>':'**Verified Role:** not set. Save it before configuring a display.',summary||'No stat channels are configured.',notice].filter(Boolean).join('\n\n'),components:[{type:1,components:[statButton('Setup','statsui:setup',1),statButton('Setup V2','statsui:setup-v2'),statButton('Verified Role','statsui:viewer',3),statButton('Stop tracking','statsui:stop'),statButton('Back','admin:page:functions')]}]});
+ return adminCard({title:'Functions / Stat channels',description:['Display server statistics in existing verified-only voice channels.',store.data.statChannelViewer?'**Verified Role:** <@&'+store.data.statChannelViewer+'>':'**Verified Role:** not set. Save it before configuring a display.',summary||'No stat channels are configured.',notice].filter(Boolean).join('\n\n'),components:[{type:1,components:[statButton('Setup','statsui:setup',1),statButton('Setup V2','statsui:setup-v2'),statButton('Global setup','admin:page:global',3),statButton('Stop tracking','statsui:stop'),statButton('Back','admin:page:functions')]}]});
 }
 export function statModal(action){
  if(action==='setup-v2')return {title:'Website service status',custom_id:'statsui:submit:setup-v2',components:[

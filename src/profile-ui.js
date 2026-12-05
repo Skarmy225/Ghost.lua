@@ -1,3 +1,4 @@
+import {recordAudit} from './audit-log.js';
 import {adminCard} from './admin-layout.js';
 import {randomBytes} from 'node:crypto';
 import {Routes} from '@discordjs/core';
@@ -44,6 +45,7 @@ export async function handleProfile(rest,i){
    const data=imageData(await downloadAttachment(attachment,4_000_000,{allowEphemeral:true}));
    const [scope,name]=f.action.split('-');
    await rest.patch(scope==='global'?'/users/@me':`/guilds/${config.guildId}/members/@me`,{body:{[name]:data}});
+   await recordAudit({category:'admin',action:'profile.image_updated',actor:i.member.user.id,resource:scope+'-'+name,detail:{scope,image_type:name}});
    notice=`${scope==='global'?'Global':'Server'} ${name} updated.`;
   }catch(e){safeLog('[profile-image]',e);notice='Image was not updated. Check format, file size, Discord dimensions and rate limits.';}
   const body=await profilePanel(rest,notice);

@@ -1,3 +1,5 @@
+import {handleGlobalSetup,stopGlobalSetup} from './global-setup.js';
+import {startAudit,stopAudit} from './audit-log.js';
 import {handleGiveaway,startGiveaways,stopGiveaways} from './giveaway.js';
 import {handlePresence,startPresence,stopPresence,resumePresence} from './presence.js';
 import {handleRules,stopRules} from './server-rules.js';
@@ -49,6 +51,7 @@ client.once(GatewayDispatchEvents.Ready, async ({ data }) => {
     return;
   }
   ready = true;
+  startAudit(rest,store);
   startPresence(gateway);
   startReleaseUpdates(rest);
   startVerification(rest);
@@ -76,7 +79,7 @@ client.on(GatewayDispatchEvents.Resumed, () => resumePresence());
 client.on(GatewayDispatchEvents.InteractionCreate, ({ data }) => {
   if (shuttingDown) return;
   if(data.guild_id!==config.guildId){if(!data.guild_id&&data.data?.custom_id?.startsWith('giveaway:claim:'))track(handleGiveaway(rest,data));return;}
-  track((async () => {if(!await handleRules(rest,data)&&!await handlePresence(rest,data)&&!await handleReleaseUpdates(rest,data)&&!await handleGiveaway(rest,data)&&!await handleStatChannel(rest,data)&&!await handleVerification(rest,data)&&!await handleAdmin(rest,data)&&!await handleTranscriptView(rest,data))await onInteraction(data);})());
+  track((async () => {if(!await handleGlobalSetup(rest,data)&&!await handleRules(rest,data)&&!await handlePresence(rest,data)&&!await handleReleaseUpdates(rest,data)&&!await handleGiveaway(rest,data)&&!await handleStatChannel(rest,data)&&!await handleVerification(rest,data)&&!await handleAdmin(rest,data)&&!await handleTranscriptView(rest,data))await onInteraction(data);})());
 });
 client.on(GatewayDispatchEvents.MessageCreate, ({ data }) => {
   if (data.guild_id !== config.guildId) return;
@@ -95,7 +98,7 @@ if (config.port) {
 
 process.on('unhandledRejection', e => {safeLog('[unhandled]', e); shutdown(1);});
 async function shutdown(code = 0) {
-  if (shuttingDown) return; shuttingDown = true; ready = false; stopVerification();stopTranscriptViews();stopKnowledge();clearInterval(retentionTimer); const answers = stopTickets(); const stats = Promise.allSettled([stopStatChannels(),stopGiveaways(),stopPresence(),stopReleaseUpdates(),stopRules()]);
+  if (shuttingDown) return; shuttingDown = true; ready = false; stopVerification();stopTranscriptViews();stopKnowledge();clearInterval(retentionTimer); const answers = stopTickets(); const stats = Promise.allSettled([stopStatChannels(),stopGiveaways(),stopPresence(),stopReleaseUpdates(),stopRules(),stopGlobalSetup(),stopAudit()]);
   // Let in-flight bounded requests finish before releasing the single-writer lease.
   setTimeout(() => process.exit(code), 28000).unref();
   await gateway.destroy().catch(() => {});

@@ -11,7 +11,7 @@ Updated 2026-12-05. Tasks are ordered by likely implementation size, not reduced
 
 ## Next, roughly smaller to larger
 
-2. Combine log destinations: labelled event types and appropriate staff access; keep sensitive security data out of ordinary Discord logs.
+2. Global setup and detailed audit history: implemented; 234 tests and live SQL permission/idempotence checks passed. Shared verified/staff roles and staff/transcript/request destinations; duplicate function selectors removed. Existing verification message format preserved; other new notification categories default off. Backend-only append-only audit table, durable bounded retry buffer, member history search/private export, native Discord audit collection (requires View Audit Log). Config changes include redacted before/after values. No automated suspicion score or rollback is included. Deployment/live UI checks pending.
 3. Roblox update tracker: detected client changes and timestamps; do not infer Lithium compatibility from a Roblox version change.
 4. Ticket member summary: website identity, plan, expiry and relevant support history; role-based visibility and manual refresh.
 5. Suggestion collection: member submissions, deduplication, votes and staff digest; no AI expansion outside support without an explicit decision.

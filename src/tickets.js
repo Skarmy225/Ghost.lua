@@ -1,3 +1,4 @@
+import {recordAudit,auditId} from './audit-log.js';
 import {RESOLUTION_QUESTION,confirmsResolution} from './ticket-resolution.js';
 import {initServerContext} from './server-context.js';
 import {recordSupportIntent} from './support-intent.js';
@@ -116,6 +117,7 @@ async function requestStaff(id,t,{silent=false,reason='Customer requested suppor
     const alert=await rest.post(Routes.channelMessages(alertChannel),{body:{content:`<@&${config.staffRole}> Support requested in <#${id}>.`,nonce:`staff-${id}`,enforce_nonce:true,allowed_mentions:{parse:[],roles:[config.staffRole]}}});
     t.staffAlertChannel=alertChannel;t.staffAlertMessage=alert.id;
     t.staffNotified=Date.now();t.silentHandoff=silent;
+    await recordAudit({event_id:auditId('ticket-staff:'+t.ticketId),category:'tickets',action:'ticket.staff_requested',target:t.owner,resource:t.ticketId,detail:{channel_id:id,automatic:silent}}).catch(e=>safeLog('[ticket-audit]',e));
   }
   delete t.panelError;delete t.panelErrorType;delete t.closeConfirmation;await store.save();
 }
@@ -229,6 +231,7 @@ async function openTicket(i, user) {
   channel = await rest.patch(Routes.channel(channel.id), {body: {topic: topicText(channel.id, t)}}); rememberChannel(channel);
   const message = await rest.post(Routes.channelMessages(channel.id), {body: {...ticketPanel(t), flags:FLAGS.V2|4096, allowed_mentions: {parse: [],...(!t.aiMode?{roles:[config.staffRole]}:{})}}});
   t.headerId = message.id; await store.save();
+  await recordAudit({event_id:auditId('ticket-open:'+t.ticketId),category:'tickets',action:'ticket.opened',actor:user.id,target:user.id,resource:t.ticketId,detail:{channel_id:channel.id,issue_type:kind,ai_enabled:t.aiMode}}).catch(e=>safeLog('[ticket-audit]',e));
   if(t.ai&&t.hasOpeningDescription)answerSoon(channel.id);
   return notice('Ticket opened', `<#${channel.id}> is ready. ${t.aiMode?'Staff gain access when requested.':'Staff can help you here.'} Server administrators can also see it.`);
 }
@@ -343,6 +346,7 @@ async function closeTicket(id,t,actor,actorName,{resolutionMessageId}={}) {
     if (!latest.length || latest[0].id !== after[0]?.id) throw new Error('Ticket changed during archiving; retry');
     await markUploadsClosed(t.ticketId);
     if(t.staffAlertMessage&&t.staffAlertChannel){try{await rest.delete(Routes.channelMessage(t.staffAlertChannel,t.staffAlertMessage));}catch(e){if(e.status!==404)throw e;}delete t.staffAlertMessage;await store.save();}
+    await recordAudit({event_id:auditId('ticket-close:'+t.ticketId),category:'tickets',action:'ticket.archived',actor,target:t.owner,resource:t.ticketId,detail:{channel_id:id,transcript_saved:true}});
     await rest.delete(Routes.channel(id),{reason:'Ticket archived and closed'}); forgetChannel(id); await store.save();
   } catch(e) {
     t.closing=false;

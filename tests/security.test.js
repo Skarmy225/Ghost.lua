@@ -274,7 +274,7 @@ test('persistent admin starts with two coloured controls, uses static navigation
   const support=await navigate(rest,base,['Functions','Ticket support']);assert.deepEqual(controlsOf(support).map(b=>b.label),['AI: On','Ticket setup','Ticket settings','AI setup','AI settings','Knowledge / integrations','Transcripts','Back']);
   const setup=await navigate(rest,base,['Functions','Ticket support','AI setup']);assert.deepEqual(controlsOf(setup).map(b=>b.label),['View / select','Add','Edit','Delete','Back']);
   const limits=await navigate(rest,base,['Functions','Ticket support','AI settings']);assert.equal(limits.components.length,5);assert.deepEqual(limits.components.map(c=>c.component.custom_id),['aiDailyLimit','aiMaxReplies','aiCooldownMs','aiUserDailyLimit','supportNotes']);
-  const role=await navigate(rest,base,['Functions','Ticket support','Ticket setup']);assert.equal(controlsOf(role)[0].type,6);
+  const role=await navigate(rest,base,['Functions','Ticket support','Ticket setup']);assert.equal(controlsOf(role)[0].type,8);assert.ok(controlsOf(role).some(c=>c.custom_id==='admin:page:global'));
 });
 test('settings forms bind owner and channel, convert seconds, reject bounds and replay',async()=>{
  const base={id:'i',token:'fake',guild_id:config.guildId,channel_id:channel,member:{user:{id:owner}}};
@@ -292,12 +292,11 @@ test('public navigation denies non-owners including forged component IDs',async(
  let response;await handleAdmin({post:async(_,o)=>{response=o.body;}},{type:3,id:'i',token:'fake',guild_id:config.guildId,member:{user:{id:customer},permissions:'8'},data:{custom_id:'admin:group:aiSettings'}});
  assert.equal(response.data.flags,64);assert.match(response.data.content,/Only/);
 });
-test('transcript picker rejects public channels before storing',async()=>{
- const base={id:'i',token:'fake',guild_id:config.guildId,channel_id:channel,member:{user:{id:owner}}};let latest;
- const rest={post:async()=>{},get:async()=>({guild_id:config.guildId,type:0,permission_overwrites:[]}),patch:async(_,o)=>{latest=o.body;}};
- const picker=await navigate(rest,base,['Functions','Ticket support','Ticket setup']),before=config.logChannel;
- await handleAdmin(rest,{...base,type:3,message:{id:'admin-message'},data:{custom_id:controlsOf(picker).find(c=>c.custom_id==='admin:destination:logChannel').custom_id,values:[logs]}});
- assert.match(JSON.stringify(latest),/Not saved/);assert.equal(config.logChannel,before);
+test('legacy transcript selector redirects to global setup without storing',async()=>{
+ const before=config.logChannel;let latest;
+ const rest={post:async(_,req)=>{latest=req.body.data;}};
+ await handleAdmin(rest,{id:'i',token:'fake',type:3,guild_id:config.guildId,channel_id:channel,member:{user:{id:owner}},data:{custom_id:'admin:destination:logChannel',values:[channel]}});
+ assert.equal(config.logChannel,before);assert.match(JSON.stringify(latest),/Global setup/);
 });
 test('named AI edit keeps a blank key, rejects collisions and stale forms, and never exposes credentials',async()=>{
   const {listProfiles,changeProfile,profileByName}=await import('../src/ai-profiles.js');
@@ -365,9 +364,9 @@ test('setup dashboard displays all selections, readiness and channel privacy fai
   if(route===`/channels/${category}`)return {id:category,name:'Test tickets',type:4,guild_id:config.guildId};
   return {id:logs,name:'test-logs',type:0,guild_id:config.guildId,permission_overwrites:privateLogs?[{id:config.guildId,deny:'1024',allow:'0'}]:[]};
  }};
- const ready=await ticketSetupPanel(fake);assert.equal(ready.flags,32768);assert.equal(ready.components[0].accent_color,0x2ecc71);assert.equal(controlsOf(ready).filter(c=>[6,8].includes(c.type)).length,4);assert.deepEqual(controlsOf(ready).slice(0,3).map(c=>c.default_values[0].id),[staff,category,logs]);
+ const ready=await ticketSetupPanel(fake);assert.equal(ready.flags,32768);assert.equal(ready.components[0].accent_color,0x2ecc71);assert.equal(controlsOf(ready).filter(c=>[6,8].includes(c.type)).length,1);assert.equal(controlsOf(ready).find(c=>c.type===8).default_values[0].id,category);
  for(const c of ready.components[0].components.filter(c=>c.type===1&&[6,8].includes(c.components[0].type))){const index=ready.components[0].components.indexOf(c);assert.equal(ready.components[0].components[index-1].type,10);}
- privateLogs=false;const invalid=await ticketSetupPanel(fake);assert.equal(invalid.components[0].accent_color,0xf1c40f);assert.match(JSON.stringify(invalid),/Invalid.*everyone/);assert.ok(!controlsOf(invalid).find(c=>c.custom_id==='admin:destination:logChannel').default_values);
+ privateLogs=false;const invalid=await ticketSetupPanel(fake);assert.equal(invalid.components[0].accent_color,0xf1c40f);assert.match(JSON.stringify(invalid),/Invalid.*everyone/);assert.ok(!controlsOf(invalid).find(c=>c.custom_id==='admin:destination:logChannel'));
 
  const perms=channelPermissions([{id:config.guildId,permissions:'3072'},{id:'assigned',permissions:'0'}],{roles:['assigned']},{permission_overwrites:[{id:config.guildId,type:0,deny:'2048',allow:'0'},{id:'assigned',type:0,allow:'2048',deny:'0'},{id:config.appId,type:1,deny:'1024',allow:'0'}]});assert.equal(perms,2048n);
 });

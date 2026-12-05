@@ -26,14 +26,14 @@ test('owner setup patches only the existing voice channel and persists the displ
  const id='222222222222222222',viewer='333333333333333333',patches=[];
  const original=store.save;store.save=async()=>{};
  try{
-  seedStatVoices({id:config.guildId,voice_states:[]});
+  seedStatVoices({id:config.guildId,voice_states:[]});store.data.statChannelViewer=viewer;
   const rest={post:async()=>{},get:async route=>route.endsWith('/roles')?[{id:viewer}]:route.includes('/channels/')?{id,guild_id:config.guildId,type:2,name:'before'}:{premium_subscription_count:8},patch:async(route,req)=>patches.push([route,req.body])};
   const i={id:'a',token:'fake',type:2,guild_id:config.guildId,member:{user:{id:config.ownerIds[0]}},data:{name:'statchannel',options:[{name:'setup',options:Object.entries({channel:id,verified:viewer,metric:'boosts',label:'Boosts'}).map(([name,value])=>({name,value}))}]}};
   assert(await handleStatChannel(rest,i));
   assert.equal(patches[0][1].name,'Boosts │ 8');
   assert.equal(store.data.statChannels[0].channelId,id);
   assert.match(patches[1][1].content,/Tracking in/);
- }finally{store.save=original;delete store.data.statChannels;}
+ }finally{store.save=original;delete store.data.statChannels;delete store.data.statChannelViewer;delete store.data.globalSetup;}
 });
 
 test('Functions card exposes setup and returns to Functions',async()=>{
@@ -72,13 +72,13 @@ test('saves the viewer once and counts a different role without a duplicate sele
   const rest={post:async()=>{},get:async route=>route.endsWith('/roles')?[{id:viewer},{id:counted}]:route.includes('/channels/')?{id:channel,guild_id:config.guildId,type:2,name:'before'}:[{user:{id:'1'},roles:[counted]},{user:{id:'2'},roles:[viewer]}],patch:async(route,req)=>patches.push([route,req.body])};
   const base={id:'a',token:'fake',type:5,guild_id:config.guildId,member:{user:{id:config.ownerIds[0]}}};
   const select=(custom_id,value)=>({component:{custom_id,values:[value]}});
-  await handleStatChannel(rest,{...base,data:{custom_id:'statsui:submit:viewer',components:[select('verified',viewer)]}});
+  store.data.globalSetup={verifiedRole:viewer};store.data.statChannelViewer=viewer;
   assert.equal(store.data.statChannelViewer,viewer);
   await handleStatChannel(rest,{...base,data:{custom_id:'statsui:submit:setup',components:[select('channel',channel),select('metric','role'),select('role',counted),{component:{custom_id:'template',value:'Members | (0)'}}]}});
   assert.equal(store.data.statChannels[0].viewer,viewer);
   assert.deepEqual(store.data.statChannels[0].roleIds,[counted]);
-  assert.equal(patches[1][1].name,'Members | (1)');
- }finally{store.save=original;delete store.data.statChannels;delete store.data.statChannelViewer;}
+  assert.equal(patches.find(p=>p[1].name)?.[1].name,'Members | (1)');
+ }finally{store.save=original;delete store.data.statChannels;delete store.data.statChannelViewer;delete store.data.globalSetup;}
 });
 
 test('role multiselect passes all selected IDs and counts overlapping members only once',async()=>{
@@ -109,7 +109,7 @@ test('Setup V2 opens five fields and rejects invalid input without changes',asyn
   assert.match(responses[1].data.content,/Voice channel/);
   await handleStatChannel(rest,{...base,type:5,data:{custom_id:modal.data.custom_id,components:[{component:{custom_id:'channel',values:['v']}},{component:{custom_id:'template',value:'Website | 0 1'}},{component:{custom_id:'yellow',value:'bad'}}]}});
   assert.match(responses[2].data.content,/Yellow emoji/);
- }finally{store.save=original;delete store.data.statChannelViewer;}
+ }finally{store.save=original;delete store.data.statChannelViewer;delete store.data.globalSetup;}
 });
 
 test('website status setup uses the new source and retains existing counters',async()=>{
@@ -134,5 +134,5 @@ test('website status setup uses the new source and retains existing counters',as
   assert.equal(patches[0][1].name,'Website | '+String.fromCodePoint(0x1f7e1)+' Limited service');
   assert.equal(patches[0][1].permission_overwrites.length,3);
   assert.deepEqual(store.data.statChannels.map(x=>x.metric),['role','health']);
- }finally{store.save=original;globalThis.fetch=originalFetch;delete store.data.statChannels;delete store.data.statChannelViewer;}
+ }finally{store.save=original;globalThis.fetch=originalFetch;delete store.data.statChannels;delete store.data.statChannelViewer;delete store.data.globalSetup;}
 });

@@ -1,3 +1,4 @@
+import {stageAudit,unstageAudit} from './audit-log.js';
 import { randomUUID } from 'node:crypto';
 import { config } from './config.js';
 import { store, isOwner, validateSetting } from './settings.js';
@@ -45,8 +46,9 @@ export function setTicketAi(actor,enabled){
     if(typeof enabled!=='boolean')throw new Error('Invalid AI state');
     if(enabled&&!store.data.aiProfiles?.[store.data.activeAi])throw new Error('Add and select an AI key first.');
     const before={enabled:store.data.ticketAiEnabled,audit:[...store.data.audit]};
+    const auditId=stageAudit(store,{category:'admin',action:'ticket_ai.toggled',actor,before:{enabled:before.enabled??true},after:{enabled}});
     store.data.ticketAiEnabled=enabled;store.data.audit.push({at:new Date().toISOString(),actor,setting:'ticketAiEnabled'});store.data.audit=store.data.audit.slice(-100);
-    try{await store.save();applyProfile();}catch(e){store.data.ticketAiEnabled=before.enabled;store.data.audit=before.audit;throw e;}
+    try{await store.save();applyProfile();}catch(e){store.data.ticketAiEnabled=before.enabled;store.data.audit=before.audit;unstageAudit(store,auditId);throw e;}
   });
   writes=work.catch(()=>{});return work;
 }
@@ -55,6 +57,7 @@ export function changeProfile(actor, operation, input={}) {
   const work=writes.then(async()=>{
     if(!isOwner(actor))throw new Error('Owner only.');
     const before=structuredClone({profiles:store.data.aiProfiles || {},active:store.data.activeAi,audit:store.data.audit});
+    let auditId;
     try {
       let id=input.id;
       if(operation==='add') {
@@ -77,8 +80,9 @@ export function changeProfile(actor, operation, input={}) {
         else throw new Error('Unknown action.');
       }
       store.data.audit.push({at:new Date().toISOString(),actor,setting:`ai:${operation}`});store.data.audit=store.data.audit.slice(-100);
+      auditId=stageAudit(store,{category:'admin',action:'ai_profile.'+operation,actor,resource:id,before:{active:before.active??null,profile_count:Object.keys(before.profiles).length},after:{active:store.data.activeAi??null,profile_count:listProfiles().length},detail:{credential_values_recorded:false}});
       await store.save();applyProfile();return id;
-    }catch(e){store.data.aiProfiles=before.profiles;store.data.activeAi=before.active;store.data.audit=before.audit;throw e;}
+    }catch(e){store.data.aiProfiles=before.profiles;store.data.activeAi=before.active;store.data.audit=before.audit;if(auditId)unstageAudit(store,auditId);throw e;}
   });
   writes=work.catch(()=>{});return work;
 }

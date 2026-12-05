@@ -1,3 +1,4 @@
+import {globalSetupPanel} from './global-setup.js';
 import {giveawayAdmin} from './giveaway.js';
 import {presenceAdmin} from './presence.js';
 import {rulesAdmin} from './server-rules.js';
@@ -43,6 +44,7 @@ const btn=(label,action,style=2)=>({type:2,style,label,custom_id:`admin:${action
 const rows=buttons=>{const out=[];for(let i=0;i<buttons.length;i+=5)out.push({type:1,components:buttons.slice(i,i+5)});return out;};
 const mention=id=>id||'Not set';
 export function adminPanel(page='home',notice=''){
+ if(['global','botSetup'].includes(page))return globalSetupPanel('home',notice);
  if(page==='rules')return rulesAdmin(notice);
  if(page==='presence')return presenceAdmin(notice);
  if(page==='updates')return releaseUpdatesAdmin(notice);
@@ -54,11 +56,11 @@ export function adminPanel(page='home',notice=''){
  const go=(label,page,style=2)=>btn(label,`page:${page}`,style);
  if(page==='home'){
   title='Lithium control centre';description='Choose an area below. This panel stays here and updates as you use it. Only configured bot owners can use its controls.';
-  fields=[{name:'Bot',value:'General setup, appearance, backups and maintenance.',inline:true},{name:'Functions',value:'Ticket support and website-linked member verification.',inline:true}];
+  fields=[{name:'Bot',value:'General setup, appearance, backups and maintenance.',inline:true},{name:'Functions',value:'Support, verification, giveaways, updates and rules.',inline:true}];
   buttons=[go('Bot','bot',1),go('Functions','functions',3)];
  }else if(page==='bot'){
   title='Bot';description='Native bot options, separate from individual functions.';
-  buttons=[go('Setup','botSetup',1),btn('Settings','group:botSettings',3),{type:2,style:1,label:'Avatar and banner',custom_id:'profile:home'},go('Status','presence',3),go('Maintenance','maintenance'),go('Back','home')];
+  buttons=[go('Global setup','global',1),btn('Settings','group:botSettings',3),{type:2,style:1,label:'Avatar and banner',custom_id:'profile:home'},go('Status','presence',3),go('Maintenance','maintenance'),go('Back','home')];
  }else if(page==='botSetup'){
   title='Bot / Setup';description='General bot setup, separate from tickets and AI.';fields=[{name:'Website',value:config.siteUrl||'Not set'}];buttons=[btn('Website link','group:botSetup',1),go('Back','bot')];
  }else if(page==='functions'){
@@ -77,7 +79,7 @@ export function adminPanel(page='home',notice=''){
   buttons=[go('Server channels','serverSources',1),btn('Reload knowledge','knowledge-reload',1),go('Back','support')];
  }else if(page==='ticketSetup'){
   title='Tickets / Setup';description='Choose the moderator role and channels below. Existing tickets keep their original permissions.';
-  buttons=[btn('Moderator role','pick:staffRole',1),btn('Ticket category','pick:ticketCategory',1),btn('Transcript channel','pick:logChannel',1),go('Back','support')];
+  buttons=[btn('Ticket category','pick:ticketCategory',1),go('Global setup','global',1),go('Back','support')];
  }else if(page==='keys'){
   title='AI / Setup';description='Named DeepSeek keys. Secret values are never displayed. Select a key to activate it, or use the buttons to add, edit or delete.';colour=0x2ecc71;
   fields=[{name:'Saved keys',value:listProfiles().map(p=>`${p.name}${p.active?' (active)':''}`).join('\n')||'None'}];
@@ -122,7 +124,7 @@ async function validateDestination(rest,name,value){
   if(['logChannel','staffAlertChannel'].includes(name)&&!channel.permission_overwrites?.some(p=>p.id===config.guildId&&(BigInt(p.deny)&1024n)))throw new Error('Transcript channel must be private.');
  }
 }
-const groupPage=group=>group.startsWith('bot')?'bot':'support';
+const groupPage=group=>group==='botSetup'?'global':group.startsWith('bot')?'bot':'support';
 const valueFor=name=>name==='brandColor'?Number(config[name]).toString(16).padStart(6,'0'):name==='aiCooldownMs'?String(config[name]/1000):String(config[name]??'');
 const parse=(name,value)=>name==='brandColor'?(/^#?[0-9a-f]{6}$/i.test(value)?String(parseInt(value.replace('#',''),16)):'invalid'):name==='aiCooldownMs'?(/^\d+(\.\d+)?$/.test(value)?String(Number(value)*1000):'invalid'):value;
 export async function ensureAdminPanel(rest,channel){
@@ -177,6 +179,7 @@ export async function handleAdmin(rest,i){
   await rest.post(Routes.interactionCallback(i.id,i.token),{body:{type:7,data}});return true;
  }
  if(action==='destination'&&i.type===3&&['staffRole','ticketCategory','logChannel','staffAlertChannel'].includes(name)){
+  if(name!=='ticketCategory'){await show(rest,i,'global','Shared roles and destinations are managed here.');return true;}
   await rest.post(Routes.interactionCallback(i.id,i.token),{body:{type:6}});let notice;
   try{const value=i.data.values?.[0]??'';await validateDestination(rest,name,value);await updateSetting(i.member.user.id,name,value);notice=`${spec[name][0]} saved.`;}catch(e){safeLog('[admin-destination]',e);notice='Not saved. Check the selection and channel privacy.';}
   await complete(rest,i,{channel:i.channel?.id??i.channel_id,message:i.message?.id},'ticketSetup',notice);return true;

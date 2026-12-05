@@ -4,6 +4,8 @@ import { EncryptedStore } from './store.js';
 import { initializeProfiles } from './ai-profiles.js';
 import { API_BASES, boundedInt, httpsOrigin, snowflake } from './security.js';
 import {reserveSupportReply} from './support-storage.js';
+import {stageAudit,unstageAudit} from './audit-log.js';
+import {migrateGlobalSetup} from './global-core.js';
 
 export const store = new EncryptedStore(config.dataDir, process.env.CONFIG_MASTER_KEY, `${config.appId}:${config.guildId}`, process.env.DURABLE_STATE==='true'?stateBackend(config.supabaseServiceKey,`${config.appId}:${config.guildId}`):null);
 export const isOwner = (id) => config.ownerIds.includes(id);
@@ -52,6 +54,10 @@ export async function initSettings() {
     config[name] = validateSetting(name, String(migrated));store.data.settings[name]=config[name];
   }
   config.aiBase = API_BASES[config.aiProvider];
+  const sharedWasMissing=!store.data.globalSetup;
+  const previousShared={verificationRole:store.data.verification?.role??null,statRole:store.data.statChannelViewer??null,verificationLogs:store.data.verificationLogChannel??null,transcripts:config.logChannel||null};
+  migrateGlobalSetup(store);
+  if(sharedWasMissing)stageAudit(store,{category:'admin',action:'global.migrated',actor:config.appId,before:previousShared,after:store.data.globalSetup,detail:{existing_channel_permissions_changed:false}});
   initializeProfiles();
   await store.save();
 }
@@ -60,12 +66,13 @@ export async function updateSetting(actor, name, value) {
   const parsed = validateSetting(name, value);
   const audit = { at: new Date().toISOString(), actor, setting: name }; // never the value
   const savedSettings = {...store.data.settings};
+  const auditId=stageAudit(store,{category:'admin',action:'setting.changed',actor,resource:name,before:{[name]:savedSettings[name]??config[name]??null},after:{[name]:parsed}});
   store.data.settings[name] = parsed;
   // Never send a previously saved credential to a newly selected API origin.
   if (name === 'aiProvider' && parsed !== config.aiProvider) {store.data.settings.aiKey='';store.data.settings.aiEnabled=false;}
   if (name === 'supabaseUrl' && parsed !== config.supabaseUrl) store.data.settings.supabaseKey='';
   store.data.audit.push(audit); store.data.audit = store.data.audit.slice(-100);
-  try { await store.save(); } catch (e) { store.data.settings=savedSettings; throw e; }
+  try { await store.save(); } catch (e) { store.data.settings=savedSettings;unstageAudit(store,auditId); throw e; }
   if (name === 'aiProvider' && parsed !== config.aiProvider) {config.aiKey='';config.aiEnabled=false;}
   if (name === 'supabaseUrl' && parsed !== config.supabaseUrl) config.supabaseKey='';
   config.revision = (config.revision || 0) + 1;
