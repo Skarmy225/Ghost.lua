@@ -23,7 +23,7 @@ export function globalSetupPanel(page='home',notice=''){
   title='Global setup / Shared destinations';description='All staff destinations are configured here. Channels must deny @everyone access and allow Lithium and the configured staff role.';
   components=[...picker('Staff log channel','Shared event notifications. Filters are in Logs and history.',8,'logChannel',sharedLogChannel(store)),...picker('Transcript channel','Transcript messages and their view/download controls.',8,'transcriptChannel',config.logChannel),...picker('Staff request channel','Support-team requests; the alert is removed when its ticket closes.',8,'staffAlertChannel',config.staffAlertChannel||config.logChannel),row(button('Back','page:home'))];
  }else if(page==='logs'){
-  title='Global setup / Logs and history';description='Discord notifications keep their existing formats. The database retains detailed records independently of these notification filters. No automatic rollback or AI suspicion score is applied.';
+  title='Global setup / Logs and history';description='Discord notifications keep their existing formats. Database capture is independent of notification filters. History searches and exports are private to you. No automatic rollback or AI suspicion score is applied.';
   components=[{type:10,content:`**Audit storage**\n${status.error||'Private Supabase audit table. Runtime can insert/read, but cannot update or delete records.'}\nPending durable delivery: ${status.pending}\nNative server changes require View Audit Log. Records begin when this feature is enabled; older Discord history is not bulk imported.`},
    {type:10,content:'**Discord notifications**\nChoose event types to send to the shared staff log channel. Database capture stays on.'},row({type:3,custom_id:'global:notifications',placeholder:'Notification event types',min_values:0,max_values:5,options:Object.entries(auditCategories).map(([value,label])=>({label,value,default:logNotificationsEnabled(store,value)}))}),row(button('Recent records','history',1),button('Find member','find',1),button('Back','page:home'))];
  }else{
@@ -52,7 +52,8 @@ export async function handleGlobalSetup(rest,i){
   await rest.post(callback,{body:{type:5,data:{flags:64}}});
   try{const saved=take(i,key);await rest.patch(Routes.webhookMessage(config.appId,i.token),{body:{content:'Private audit export · '+saved.events.length+' records. Before/after values are evidence for review; this file does not run a rollback.',attachments:[{id:0,filename:'lithium-audit.json'}],allowed_mentions:{parse:[]}},files:[{name:'lithium-audit.json',data:Buffer.from(JSON.stringify(saved.events,null,2))}]});}catch{await rest.patch(Routes.webhookMessage(config.appId,i.token),{body:{content:'This history view expired. Search again.',allowed_mentions:{parse:[]}}});}return true;
  }
- await rest.post(callback,{body:{type:i.message?6:5,...(i.message?{}:{data:{flags:64}})}});let page='home',notice='',body,form;
+ const privateHistory=['history','find-form','older'].includes(action)&&!(i.message?.flags&64);
+ await rest.post(callback,{body:{type:privateHistory||!i.message?5:6,...(privateHistory||!i.message?{data:{flags:64}}:{})}});let page='home',notice='',body,form;
  try{await next(async()=>{
   if(action==='page'){page=['home','roles','channels','logs'].includes(key)?key:'home';return;}
   if(action==='history'){body=await historyPanel(i);return;}
@@ -78,7 +79,9 @@ export async function handleGlobalSetup(rest,i){
   throw new Error('Unknown global control');
  });}catch(e){safeLog('[global-setup]',e);notice='Not changed. Check channel privacy, role permissions/hierarchy, database availability or an expired control. Shared roles must be ordinary server roles.';}
  body??=globalSetupPanel(page,notice);
- if(!i.message&&form?.message){await rest.patch(Routes.channelMessage(form.channel,form.message),{body});await rest.delete(Routes.webhookMessage(config.appId,i.token));}
+ if(privateHistory||(i.message?.flags&64))body.flags|=64;
+ if(privateHistory){await rest.patch(Routes.webhookMessage(config.appId,i.token),{body});}
+ else if(!i.message&&form?.message){await rest.patch(Routes.channelMessage(form.channel,form.message),{body});await rest.delete(Routes.webhookMessage(config.appId,i.token));}
  else await rest.patch(Routes.webhookMessage(config.appId,i.token),{body});return true;
 }
 export function stopGlobalSetup(){return queue;}

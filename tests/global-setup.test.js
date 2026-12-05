@@ -70,3 +70,13 @@ test('history queries scope the guild and reject injected member/cursor inputs',
  assert.match(decodeURIComponent(path),new RegExp(config.guildId));assert.match(decodeURIComponent(path),/actor_id.eq/);assert.match(path,/limit=5/);
  await assert.rejects(auditHistory({member:'x),guild_id.neq.x'},async()=>[]));await assert.rejects(auditHistory({before:'0&select=*'},async()=>[]));
 });
+
+test('opening history from a public management panel creates only a private owner view',async()=>{
+ const fetch=globalThis.fetch,credential=config.supabaseServiceKey;let callback,patched;
+ config.supabaseServiceKey='test-only';globalThis.fetch=async()=>Response.json([]);
+ const rest={post:async(route,req)=>{callback=req.body;},patch:async(route,req)=>{patched={route,body:req.body};}};
+ try{
+  await handleGlobalSetup(rest,interaction('global:history'));
+  assert.equal(callback.type,5);assert.equal(callback.data.flags,64);assert.ok(patched.body.flags&64);assert.match(patched.route,/webhooks/);assert(!patched.route.startsWith('/channels/'));
+ }finally{globalThis.fetch=fetch;config.supabaseServiceKey=credential;}
+});
