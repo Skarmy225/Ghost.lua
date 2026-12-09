@@ -72,7 +72,7 @@ export function robloxUpdateCard(records){
  const download=r=>({type:2,style:5,label:'Download',url:r.platform==='Windows'?'https://setup.rbxcdn.com/RobloxPlayerInstaller.exe':r.platform==='Mac'?'https://setup.rbxcdn.com/mac/Roblox.dmg':'https://www.roblox.com/download'});
  const divider=()=>({type:14,divider:true,spacing:1});
  const currentCard={type:17,accent_color:0x2ecc71,components:[
-  {type:10,content:'## 🟢 Roblox updated\nA new version is live for players.'},divider(),
+  {type:10,content:'## 🟢 Roblox updated\nA new version is live for players. Download the latest Roblox client below.'},divider(),
   ...live.flatMap((r,n)=>[...(n?[divider()]:[]),{type:9,components:[detail(r)],accessory:download(r)}]),
  ]};
  const upcomingCard={type:17,accent_color:0xf1c40f,components:[
