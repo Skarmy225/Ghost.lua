@@ -67,18 +67,20 @@ function relevant(records,state){
 const upcomingRecords=records=>records.filter(r=>r.feed==='future'&&!records.some(live=>live.feed==='current'&&live.platform===r.platform&&live.build===r.build));
 export function robloxUpdateCard(records,{forceUpcoming=false}={}){
  const live=records.filter(r=>r.feed==='current'),upcoming=forceUpcoming?records.filter(r=>r.feed==='future'):upcomingRecords(records);
- const detail=r=>({type:10,content:`**${r.platform}**\n**Version** \`${r.version}\`${r.build.startsWith('version-')?`\n**Version hash** \`${r.build}\``:''}\n**${r.feed==='future'?'Detected':'Released'}** <t:${r.timestamp}:R>`});
- const download=r=>({type:2,style:5,label:`Download Roblox · ${r.platform}`,url:r.platform==='Windows'?'https://setup.rbxcdn.com/RobloxPlayerInstaller.exe':r.platform==='Mac'?'https://setup.rbxcdn.com/mac/Roblox.dmg':'https://www.roblox.com/download'});
- return {flags:32768,content:'',embeds:[],components:[{type:17,accent_color:upcoming.length?0xf1c40f:0x2ecc71,components:[
-  {type:10,content:'# Roblox versions'+(forceUpcoming?'\n-# Private layout preview — no new update is being announced.':'')},
-  {type:14,divider:true,spacing:1},
-  {type:10,content:'## 🟢 Current version\nThe live Roblox client currently used by players.'},
-  ...live.map(detail),
-  ...(live.length?[{type:1,components:live.map(download)}]:[]),
-  {type:14,divider:true,spacing:1},
-  ...(upcoming.length?[{type:10,content:'## 🟡 Upcoming update detected\nA different build is on the upcoming channel. It may change before release.'},...upcoming.map(detail)]:[{type:10,content:'No upcoming update detected.'}]),
- ]}],allowed_mentions:{parse:[]}};
+ const detail=(r,future=false)=>({type:10,content:`### ${r.platform}\n**Release** \`${r.version}\`${future?' · not live yet':''}${r.build.startsWith('version-')?`\n-# \`${r.build}\``:''}\n**Date** ${future?'Spotted':'Released'} <t:${r.timestamp}:R>`});
+ const download=r=>({type:2,style:5,label:'Download',url:r.platform==='Windows'?'https://setup.rbxcdn.com/RobloxPlayerInstaller.exe':r.platform==='Mac'?'https://setup.rbxcdn.com/mac/Roblox.dmg':'https://www.roblox.com/download'});
+ const divider=()=>({type:14,divider:true,spacing:1});
+ const currentCard={type:17,accent_color:0x2ecc71,components:[
+  {type:10,content:'## 🟢 Roblox updated\nA new version is live for players.'},divider(),
+  ...live.flatMap((r,n)=>[...(n?[divider()]:[]),{type:9,components:[detail(r)],accessory:download(r)}]),
+ ]};
+ const upcomingCard={type:17,accent_color:0xf1c40f,components:[
+  {type:10,content:'## 🟡 Upcoming Roblox update\nA new build is on the upcoming channel. It can still change before release.'+(forceUpcoming?'\n-# Private layout preview — no new update is being announced.':'')},divider(),
+  ...upcoming.flatMap((r,n)=>[...(n?[divider()]:[]),detail(r,true)]),
+ ]};
+ return {flags:32768,content:'',embeds:[],components:[currentCard,...(upcoming.length?[upcomingCard]:[])],allowed_mentions:{parse:[]}};
 }
+
 async function validateChannel(rest,id,ping=false){
  if(!snowflake(id))throw new Error('Select a channel first.');
  const [channel,roles,bot]=await Promise.all([rest.get(Routes.channel(id)),rest.get(Routes.guildRoles(config.guildId)),rest.get(Routes.guildMember(config.guildId,config.appId))]);

@@ -46,10 +46,10 @@ test('one panel is created quietly, edited in place and live changes trigger one
  await checkRobloxUpdates(rest,{fetcher:fetcher(current(2))});assert.equal(rest.sent.length,2);assert.equal(rest.edits.length,1);assert.equal(store.data.robloxUpdates.pending,undefined);
 });
 test('upcoming alerts mention only the selected role; released builds remove the upcoming section',async()=>{
- reset();store.data.robloxUpdates.upcoming=true;const rest=restMock();await checkRobloxUpdates(rest,{fetcher:fetcher(current())});assert.doesNotMatch(JSON.stringify(rest.sent[0]),/Upcoming update detected/);
- const next=async url=>Response.json(url.endsWith('/future')?row('Windows',2):current());await checkRobloxUpdates(rest,{fetcher:next});assert.equal(rest.sent.length,2);assert.match(rest.sent[1].content,new RegExp('<@&'+alertRole+'>'));assert.ok(!rest.sent[1].content.includes('@everyone'));assert.deepEqual(rest.sent[1].allowed_mentions,{parse:[],users:[],roles:[alertRole]});assert.match(JSON.stringify(rest.edits.at(-1)),/Upcoming update detected/);
+ reset();store.data.robloxUpdates.upcoming=true;const rest=restMock();await checkRobloxUpdates(rest,{fetcher:fetcher(current())});assert.doesNotMatch(JSON.stringify(rest.sent[0]),/Upcoming Roblox update/);
+ const next=async url=>Response.json(url.endsWith('/future')?row('Windows',2):current());await checkRobloxUpdates(rest,{fetcher:next});assert.equal(rest.sent.length,2);assert.match(rest.sent[1].content,new RegExp('<@&'+alertRole+'>'));assert.ok(!rest.sent[1].content.includes('@everyone'));assert.deepEqual(rest.sent[1].allowed_mentions,{parse:[],users:[],roles:[alertRole]});assert.match(JSON.stringify(rest.edits.at(-1)),/Upcoming Roblox update/);
  await checkRobloxUpdates(rest,{fetcher:next});assert.equal(rest.sent.length,2);
- await checkRobloxUpdates(rest,{fetcher:fetcher(current(2))});assert.equal(rest.sent.length,3);assert.match(rest.sent[2].content,/@everyone/);assert.doesNotMatch(JSON.stringify(rest.edits.at(-1)),/Upcoming update detected/);assert.equal(store.data.robloxUpdates.panel.message,'500000000000000000');
+ await checkRobloxUpdates(rest,{fetcher:fetcher(current(2))});assert.equal(rest.sent.length,3);assert.match(rest.sent[2].content,/@everyone/);assert.doesNotMatch(JSON.stringify(rest.edits.at(-1)),/Upcoming Roblox update/);assert.equal(store.data.robloxUpdates.panel.message,'500000000000000000');
 });
 test('disabled tracker never fetches or posts; missing selected platform cannot advance state',async()=>{
  reset();const rest=restMock();store.data.robloxUpdates.enabled=false;await checkRobloxUpdates(rest,{fetcher:async()=>{throw new Error('must not fetch');}});
@@ -81,7 +81,7 @@ test('labelled channel/platform setup stays in the panel, posts nothing and audi
  reset();const rest=restMock();await handleRobloxUpdates(rest,interaction('channel',['444444444444444444']));await handleRobloxUpdates(rest,interaction('platforms',['Windows','iOS']));
  assert.equal(rest.sent.length,0);assert.equal(store.data.robloxUpdates.channel,'444444444444444444');assert.deepEqual(store.data.robloxUpdates.platforms,['Windows','iOS']);assert.equal(store.data.auditOutbox.length,2);
  const text=JSON.stringify(robloxUpdatesAdmin());assert.match(text,/Roblox updates channel/);assert.match(text,/Tracked platforms/);assert.match(text,/Upcoming: Off/);assert.ok(!text.includes('custom_id":"updates:'));
- const card=robloxUpdateCard(decodeRobloxVersions(current(),'current'));assert.deepEqual(card.allowed_mentions,{parse:[]});assert.equal(card.flags,32768);assert.equal(card.components.length,1);assert.equal(card.components[0].components[0].content,'# Roblox versions');assert.match(JSON.stringify(card),/<t:1796749213:R>/);assert.match(JSON.stringify(card),/Current version/);assert.match(JSON.stringify(card),/https:\/\/setup.rbxcdn.com\/RobloxPlayerInstaller.exe/);assert.doesNotMatch(JSON.stringify(card),/WEAO|LITHIUM|compatibility|timestamp|footer/);assert.match(text,/Upcoming alert role/);
+ const card=robloxUpdateCard(decodeRobloxVersions(current(),'current'));assert.deepEqual(card.allowed_mentions,{parse:[]});assert.equal(card.flags,32768);assert.equal(card.components.length,1);assert.match(card.components[0].components[0].content,/Roblox updated/);assert.equal(card.components[0].accent_color,0x2ecc71);assert.match(JSON.stringify(card),/<t:1796749213:R>/);assert.equal(card.components[0].components[2].accessory.label,'Download');assert.match(JSON.stringify(card),/https:\/\/setup.rbxcdn.com\/RobloxPlayerInstaller.exe/);assert.doesNotMatch(JSON.stringify(card),/WEAO|LITHIUM|compatibility|timestamp|footer/);assert.match(text,/Upcoming alert role/);
 });
 test('inspection posts nothing; enable baselines safely and repeated toggles reuse cached source',async()=>{
  reset();store.data.robloxUpdates.enabled=false;const rest=restMock(),realNow=Date.now;let count=0;Date.now=()=>realNow()+120000;
@@ -144,4 +144,16 @@ test('upcoming-role selection rejects everyone and invalid roles and can be clea
  reset();const rest=restMock();await handleRobloxUpdates(rest,interaction('role',[config.guildId]));assert.equal(store.data.robloxUpdates.upcomingRole,alertRole);
  await handleRobloxUpdates(rest,interaction('role',['999999999999999999']));assert.equal(store.data.robloxUpdates.upcomingRole,alertRole);
  await handleRobloxUpdates(rest,interaction('role',[]));assert.equal(store.data.robloxUpdates.upcomingRole,'');await handleRobloxUpdates(rest,interaction('role',[alertRole]));assert.equal(store.data.robloxUpdates.upcomingRole,alertRole);assert.equal(rest.sent.length,0);
+});
+
+
+test('current and upcoming builds use separate colored cards with compact platform details',()=>{
+ const card=robloxUpdateCard([...decodeRobloxVersions(current(),'current'),...decodeRobloxVersions(row('Windows',2),'future')]);
+ assert.equal(card.components.length,2);assert.equal(card.components[0].accent_color,0x2ecc71);assert.equal(card.components[1].accent_color,0xf1c40f);
+ const live=card.components[0].components.filter(c=>c.type===9);
+ assert.equal(live.length,4);assert.ok(live.every(s=>s.accessory.style===5&&s.accessory.label==='Download'));
+ assert.match(live[0].components[0].content,/### Windows/);assert.match(live[0].components[0].content,/-# `version-/);assert.match(live[0].components[0].content,/\*\*Release\*\* `/);assert.match(live[0].components[0].content,/\*\*Date\*\* Released <t:/);
+ assert.match(JSON.stringify(card.components[1]),/not live yet/);assert.match(JSON.stringify(card.components[1]),/Spotted <t:/);
+ assert.ok(!card.components[1].components.some(c=>c.type===9));assert.deepEqual(card.allowed_mentions,{parse:[]});
+ const released=robloxUpdateCard([...decodeRobloxVersions(row('Windows',2),'current'),...decodeRobloxVersions(row('Windows',2),'future')]);assert.equal(released.components.length,1);
 });
