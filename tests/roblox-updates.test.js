@@ -154,14 +154,13 @@ test('upcoming-role selection rejects everyone and invalid roles and can be clea
 });
 
 
-test('current and upcoming builds use large headings and readable details in separate colored cards',()=>{
+test('current and upcoming builds use separate colored cards with compact platform details',()=>{
  const card=robloxUpdateCard([...decodeRobloxVersions(current(),'current'),...decodeRobloxVersions(row('Windows',2),'future')]);
  assert.equal(card.components.length,2);assert.equal(card.components[0].accent_color,0x2ecc71);assert.equal(card.components[1].accent_color,0xf1c40f);
  const live=card.components[0].components.filter(c=>c.type===9);
  assert.equal(live.length,4);assert.ok(live.every(s=>s.accessory.style===5&&s.accessory.label==='Download'));
- assert.match(card.components[0].components[0].content,/^# 🟢 Roblox updated/);assert.equal(card.components[0].components[1].spacing,2);
- assert.match(live[0].components[0].content,/## Windows/);assert.doesNotMatch(live[0].components[0].content,/-# /);assert.match(live[0].components[0].content,/### Release\n## `/);assert.match(live[0].components[0].content,/### Date\n## Released <t:/);
- assert.match(JSON.stringify(card.components[1]),/Not live yet/);assert.match(JSON.stringify(card.components[1]),/Spotted <t:/);
+ assert.match(live[0].components[0].content,/### Windows/);assert.match(live[0].components[0].content,/-# `version-/);assert.match(live[0].components[0].content,/\*\*Release\*\* `/);assert.match(live[0].components[0].content,/\*\*Date\*\* Released <t:/);
+ assert.match(JSON.stringify(card.components[1]),/not live yet/);assert.match(JSON.stringify(card.components[1]),/Spotted <t:/);
  assert.ok(!card.components[1].components.some(c=>c.type===9));assert.deepEqual(card.allowed_mentions,{parse:[]});
  const released=robloxUpdateCard([...decodeRobloxVersions(row('Windows',2),'current'),...decodeRobloxVersions(row('Windows',2),'future')]);assert.equal(released.components.length,1);
 });

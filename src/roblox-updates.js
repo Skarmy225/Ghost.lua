@@ -68,15 +68,15 @@ function relevant(records,state){
 const upcomingRecords=records=>records.filter(r=>r.feed==='future'&&!records.some(live=>live.feed==='current'&&live.platform===r.platform&&live.build===r.build));
 export function robloxUpdateCard(records){
  const live=records.filter(r=>r.feed==='current'),upcoming=upcomingRecords(records);
- const detail=(r,future=false)=>({type:10,content:`## ${r.platform}\n\n### Release\n## \`${r.version}\`${future?'\n**Not live yet**':''}${r.build.startsWith('version-')?`\n\`${r.build}\``:''}\n\n### Date\n## ${future?'Spotted':'Released'} <t:${r.timestamp}:R>`});
+ const detail=(r,future=false)=>({type:10,content:`### ${r.platform}\n**Release** \`${r.version}\`${future?' · not live yet':''}${r.build.startsWith('version-')?`\n-# \`${r.build}\``:''}\n**Date** ${future?'Spotted':'Released'} <t:${r.timestamp}:R>`});
  const download=r=>({type:2,style:5,label:'Download',url:r.platform==='Windows'?'https://setup.rbxcdn.com/RobloxPlayerInstaller.exe':r.platform==='Mac'?'https://setup.rbxcdn.com/mac/Roblox.dmg':'https://www.roblox.com/download'});
- const divider=()=>({type:14,divider:true,spacing:2});
+ const divider=()=>({type:14,divider:true,spacing:1});
  const currentCard={type:17,accent_color:0x2ecc71,components:[
-  {type:10,content:'# 🟢 Roblox updated\n## A new version is live for players.'},divider(),
+  {type:10,content:'## 🟢 Roblox updated\nA new version is live for players.'},divider(),
   ...live.flatMap((r,n)=>[...(n?[divider()]:[]),{type:9,components:[detail(r)],accessory:download(r)}]),
  ]};
  const upcomingCard={type:17,accent_color:0xf1c40f,components:[
-  {type:10,content:'# 🟡 Upcoming Roblox update\n## A new build is on the upcoming channel.\n### It can still change before release.'},divider(),
+  {type:10,content:'## 🟡 Upcoming Roblox update\nA new build is on the upcoming channel. It can still change before release.'},divider(),
   ...upcoming.flatMap((r,n)=>[...(n?[divider()]:[]),detail(r,true)]),
  ]};
  return {flags:32768,content:'',embeds:[],components:[currentCard,...(upcoming.length?[upcomingCard]:[])],allowed_mentions:{parse:[]}};
