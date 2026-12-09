@@ -20,6 +20,7 @@ import { handleAdmin, adminCommand } from './admin.js';
 import { safeLog } from './security.js';
 import {startKnowledge,stopKnowledge} from './knowledge.js';
 import {purgeUploads} from './support-storage.js';
+import {handleAccount,startPlanSync,stopPlanSync} from './account-panel.js';
 import {panelCommand,handleVerification,startVerification,stopVerification} from './verification.js';
 import {handleTranscriptView,rememberTranscriptView,forgetTranscriptView,startTranscriptCleanup,stopTranscriptViews} from './transcript-view.js';
 await initSettings();
@@ -57,6 +58,7 @@ client.once(GatewayDispatchEvents.Ready, async ({ data }) => {
   startReleaseUpdates(rest);
   startRobloxUpdates(rest);
   startVerification(rest);
+  startPlanSync(rest);
   startStatChannels(rest);
   startGiveaways(rest);
   startTranscriptCleanup(rest);
@@ -81,7 +83,7 @@ client.on(GatewayDispatchEvents.Resumed, () => resumePresence());
 client.on(GatewayDispatchEvents.InteractionCreate, ({ data }) => {
   if (shuttingDown) return;
   if(data.guild_id!==config.guildId){if(!data.guild_id&&data.data?.custom_id?.startsWith('giveaway:claim:'))track(handleGiveaway(rest,data));return;}
-  track((async () => {if(!await handleGlobalSetup(rest,data)&&!await handleRules(rest,data)&&!await handlePresence(rest,data)&&!await handleReleaseUpdates(rest,data)&&!await handleRobloxUpdates(rest,data)&&!await handleGiveaway(rest,data)&&!await handleStatChannel(rest,data)&&!await handleVerification(rest,data)&&!await handleAdmin(rest,data)&&!await handleTranscriptView(rest,data))await onInteraction(data);})());
+  track((async () => {if(!await handleGlobalSetup(rest,data)&&!await handleRules(rest,data)&&!await handlePresence(rest,data)&&!await handleReleaseUpdates(rest,data)&&!await handleRobloxUpdates(rest,data)&&!await handleGiveaway(rest,data)&&!await handleStatChannel(rest,data)&&!await handleAccount(rest,data)&&!await handleVerification(rest,data)&&!await handleAdmin(rest,data)&&!await handleTranscriptView(rest,data))await onInteraction(data);})());
 });
 client.on(GatewayDispatchEvents.MessageCreate, ({ data }) => {
   if (data.guild_id !== config.guildId) return;
@@ -100,7 +102,7 @@ if (config.port) {
 
 process.on('unhandledRejection', e => {safeLog('[unhandled]', e); shutdown(1);});
 async function shutdown(code = 0) {
-  if (shuttingDown) return; shuttingDown = true; ready = false; stopVerification();stopTranscriptViews();stopKnowledge();clearInterval(retentionTimer); const answers = stopTickets(); const stats = Promise.allSettled([stopStatChannels(),stopGiveaways(),stopPresence(),stopReleaseUpdates(),stopRobloxUpdates(),stopRules(),stopGlobalSetup(),stopAudit()]);
+  if (shuttingDown) return; shuttingDown = true; ready = false; stopVerification();stopPlanSync();stopTranscriptViews();stopKnowledge();clearInterval(retentionTimer); const answers = stopTickets(); const stats = Promise.allSettled([stopStatChannels(),stopGiveaways(),stopPresence(),stopReleaseUpdates(),stopRobloxUpdates(),stopRules(),stopGlobalSetup(),stopAudit()]);
   // Let in-flight bounded requests finish before releasing the single-writer lease.
   setTimeout(() => process.exit(code), 28000).unref();
   await gateway.destroy().catch(() => {});

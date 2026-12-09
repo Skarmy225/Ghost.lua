@@ -8,13 +8,15 @@ import {statAdminPanel} from './stat-channels.js';
 import {serverSourceDefinitions,validateServerSelections,inspectServerSources,SERVER_SCOPES,clearServerCache} from './server-context.js';
 import {adminCard} from './admin-layout.js';
 import {verificationAdmin} from './verification.js';
+import {accountAdmin} from './account-panel.js';
 import {randomBytes} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {Routes} from '@discordjs/core';
 import {config} from './config.js';
 import {store,isOwner,updateSetting,validateSetting} from './settings.js';
 import {listProfiles,profileByName,changeProfile,setTicketAi} from './ai-profiles.js';
-import {recoverTicket,refreshTicketAiPanels} from './tickets.js';
+import {recoverTicket,refreshTicketAiPanels,ticketAccess,TICKET_MIN_AGE_DAYS} from './tickets.js';
+import {stageAudit,unstageAudit} from './audit-log.js';
 import {safeLog} from './security.js';
 import {handleProfile} from './profile-ui.js';
 import {ticketSetupPanel} from './setup-ui.js';
@@ -53,12 +55,13 @@ export function adminPanel(page='home',notice=''){
  if(page==='giveaways')return giveawayAdmin(notice);
  if(page==='statChannels')return statAdminPanel(notice);
  if(page==='verification')return verificationAdmin(notice);
+ if(page==='accounts')return accountAdmin(notice);
  if(['tickets','ai'].includes(page))page='support';
  let title,description,buttons=[],fields=[],colour=0x5865f2;
  const go=(label,page,style=2)=>btn(label,`page:${page}`,style);
  if(page==='home'){
   title='Lithium control centre';description='Choose an area below. This panel stays here and updates as you use it. Only configured bot owners can use its controls.';
-  fields=[{name:'Bot',value:'General setup, appearance, backups and maintenance.',inline:true},{name:'Functions',value:'Support, verification, giveaways, updates and rules.',inline:true}];
+  fields=[{name:'Bot',value:'General setup, appearance, backups and maintenance.',inline:true},{name:'Functions',value:'Support, accounts & plans, verification, giveaways, updates and rules.',inline:true}];
   buttons=[go('Bot','bot',1),go('Functions','functions',3)];
  }else if(page==='bot'){
   title='Bot';description='Native bot options, separate from individual functions.';
@@ -67,11 +70,12 @@ export function adminPanel(page='home',notice=''){
   title='Bot / Setup';description='General bot setup, separate from tickets and AI.';fields=[{name:'Website',value:config.siteUrl||'Not set'}];buttons=[btn('Website link','group:botSetup',1),go('Back','bot')];
  }else if(page==='functions'){
   title='Functions';description='Choose a function. Setup contains essentials; Settings opens all of its tuning parameters together.';colour=0x2ecc71;
-  buttons=[go('Ticket support','support',1),go('Verification','verification',3),go('Stat channels','statChannels',3),go('Giveaways','giveaways',3),go('Website updates','updates',3),go('Roblox updates','robloxUpdates',1),go('Server rules','rules',1),go('Back','home')];
+  buttons=[go('Ticket support','support',1),go('Accounts & plans','accounts',1),go('Verification','verification',3),go('Stat channels','statChannels',3),go('Giveaways','giveaways',3),go('Website updates','updates',3),go('Roblox updates','robloxUpdates',1),go('Server rules','rules',1),go('Back','home')];
  }else if(page==='support'){
   title='Functions / Ticket support';description='Tickets and their AI assistant belong to the same support function. Setup contains essentials; Settings opens the detailed parameters together.';
   fields=[{name:'Tickets',value:`Moderator role: ${mention(config.staffRole)}\nCategory: ${mention(config.ticketCategory)}\nLogs: ${mention(config.logChannel)}`,inline:true},{name:'AI assistant',value:`Function: ${config.ticketAiEnabled===false?'Off':'On'}\nKey: ${config.activeAiName||'Not configured'}\n${config.aiDailyLimit} calls/day · ${config.aiMaxReplies} replies/ticket`,inline:true}];
-  buttons=[btn(config.ticketAiEnabled===false?'AI: Off':'AI: On',`ticket-ai:${config.ticketAiEnabled===false?'on':'off'}`,config.ticketAiEnabled===false?4:3),go('Ticket setup','ticketSetup',1),btn('Ticket settings','group:ticketSettings',3),go('AI setup','keys',1),btn('AI settings','group:aiSettings',3),go('Knowledge / integrations','knowledge'),go('Transcripts','transcripts'),go('Back','functions')];
+  const access=ticketAccess();fields.push({name:'Who can open tickets',value:`${access.verifiedOnly?'Verified members only':'Everyone in the server'}${access.verifiedOnly&&!store.data.globalSetup?.verifiedRole?' (no verified role set, so not enforced)':''}\nAccounts under ${TICKET_MIN_AGE_DAYS} days old: ${access.minAge?'blocked':'allowed'}\nStaff and owners are never blocked.`});
+  buttons=[btn(config.ticketAiEnabled===false?'AI: Off':'AI: On',`ticket-ai:${config.ticketAiEnabled===false?'on':'off'}`,config.ticketAiEnabled===false?4:3),go('Ticket setup','ticketSetup',1),btn('Ticket settings','group:ticketSettings',3),go('AI setup','keys',1),btn('AI settings','group:aiSettings',3),go('Knowledge / integrations','knowledge'),go('Transcripts','transcripts'),btn(access.verifiedOnly?'Tickets: Verified only':'Tickets: Everyone','ticket-access:verified',access.verifiedOnly?3:2),btn(access.minAge?'New accounts: Blocked':'New accounts: Allowed','ticket-access:age',access.minAge?3:4),go('Back','functions')];
  }else if(page==='transcripts'){
   title='Ticket support / Transcripts';description='Delete all saved ticket archives, their transcript log messages and temporary replay channels. Open tickets are kept. Git history can still retain previous commits; this is not a purge of GitHub history.';
   buttons=[btn('Delete every transcript','transcripts-delete',4),go('Back','support')];
@@ -156,6 +160,18 @@ export async function handleAdmin(rest,i){
    await setTicketAi(i.member.user.id,name==='on');
    const result=await refreshTicketAiPanels();notice=`AI ${name==='on'?'enabled':'disabled'}.${result.failed?' Some panels could not be refreshed; use their controls to refresh them.':''}`;
   }catch(e){safeLog('[ticket-ai-toggle]',e);notice='Not changed. To enable AI, add and select a DeepSeek key first.';}
+  await complete(rest,i,{channel:i.channel?.id??i.channel_id,message:i.message?.id},'support',notice);return true;
+ }
+ if(action==='ticket-access'&&i.type===3&&['verified','age'].includes(name)){
+  await rest.post(Routes.interactionCallback(i.id,i.token),{body:{type:6}});let notice;
+  const old=structuredClone(store.data.ticketAccess||{}),before=ticketAccess(),key=name==='verified'?'verifiedOnly':'minAge';
+  try{
+   if(key==='verifiedOnly'&&!before.verifiedOnly&&!store.data.globalSetup?.verifiedRole)throw Object.assign(new Error('No verified role'),{safeMessage:'Set the verified role in Bot > Global setup first.'});
+   store.data.ticketAccess={...old,[key]:!before[key]};
+   const id=stageAudit(store,{category:'admin',action:'tickets.access_changed',actor:i.member.user.id,before,after:ticketAccess()});
+   try{await store.save();}catch(e){store.data.ticketAccess=old;unstageAudit(store,id);throw e;}
+   notice='Ticket access saved.';
+  }catch(e){safeLog('[ticket-access]',e);notice=e.safeMessage?`Not changed. ${e.safeMessage}`:'Not changed.';}
   await complete(rest,i,{channel:i.channel?.id??i.channel_id,message:i.message?.id},'support',notice);return true;
  }
  if(action==='server-sources'&&i.type===3){

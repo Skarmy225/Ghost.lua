@@ -76,6 +76,20 @@ Logs retain the last 300 lines within text budgets, with license keys, tokens, e
 
 Official references checked on 2026-12-01: [DeepSeek vision](https://api-docs.deepseek.com/guides/vision/), [DeepSeek tool calls](https://api-docs.deepseek.com/guides/tool_calls/), [Discord channel pins](https://docs.discord.com/developers/resources/message#get-channel-pins).
 
+## Accounts & plans (merged from Lithium-Auth)
+
+The old Lithium-Auth bot (the `discord-interactions` and `sync-roles` Supabase functions) now runs inside this bot.
+
+- `/panel type: Account` posts the account panel: **Link** (Discord sign-in on the website), **Purchase** (website pricing), **Redeem** (key pop-up), **Reset** (PC/HWID reset with a confirmation button), **Stats** (plan, end date, role, PC status). Every action uses the Discord member who clicked; nothing typed can point at another account. Redeem is limited to 5 attempts per member per 10 minutes.
+- `/admin` > Functions > **Accounts & plans**: pick the Starter, Pro and Lifetime roles (must be normal roles below Lithium with no staff permissions, re-checked before every grant), turn **Role sync** on/off, or **Run sync now**.
+- Role sync runs every 10 minutes when on and does the same six steps as the old `sync-roles` cron: ending-soon reminder DM, remove ended plans, give pending roles, clear queued removals, restore removed roles, strip plan roles from people without a plan (this last step needs **Server Members Intent** in the Developer Portal; without it the step is skipped).
+- Needs `SUPABASE_SERVICE_ROLE_KEY` (already used by support). Optional `DISCORD_ROLE_STARTER`, `DISCORD_ROLE_PRO`, `DISCORD_ROLE_LIFETIME` pre-fill the roles; choices made in `/admin` win.
+- When switching over: turn on Role sync here, then disable the Supabase `sync-roles` cron and remove the Interactions Endpoint URL / old app so the two systems don't both act. The website's `redeem-key` and `komerza-delivery` functions still grant roles with the `DISCORD_BOT_TOKEN` Supabase secret, so that secret must belong to this bot (and this bot's role must sit above the plan roles).
+
+## Ticket access
+
+`/admin` > Functions > Ticket support has two anti-abuse switches: **Tickets: Everyone / Verified only** (uses the verified role from Global setup) and **New accounts: Blocked / Allowed** (Discord accounts younger than 7 days; on by default). Staff and owners are never blocked.
+
 ## Environment reference
 
 After bootstrap, existing encrypted Discord settings override their matching defaults. Service credentials, the encryption key and advanced source/security configuration are operator settings, not customer-facing forms.

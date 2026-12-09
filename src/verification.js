@@ -9,7 +9,7 @@ import {readBounded} from './security.js';
 import {SUPPORT_PROJECT} from './account.js';
 import {verificationDefaults,securityChecks,policyHash,makeChallenge,validateVerifiedRole,validateApproval} from './verification-core.js';
 
-export const panelCommand={name:'panel',description:'Post a Lithium panel',type:1,default_member_permissions:'0',contexts:[0],options:[{type:3,name:'type',description:'Which panel to place in this channel',required:true,choices:[{name:'Tickets',value:'tickets'},{name:'Verification',value:'verification'}]}]};
+export const panelCommand={name:'panel',description:'Post a Lithium panel',type:1,default_member_permissions:'0',contexts:[0],options:[{type:3,name:'type',description:'Which panel to place in this channel',required:true,choices:[{name:'Tickets',value:'tickets'},{name:'Verification',value:'verification'},{name:'Account',value:'account'}]}]};
 export const verificationPolicy=()=>({...verificationDefaults,...store.data.verification,...(store.data.globalSetup?.verifiedRole?{role:store.data.globalSetup.verifiedRole}:{})});
 let changes=Promise.resolve(),timer,busy=false,stopped=true,lastAttempt=new Map();
 let backendState='Not checked',backendCache,logAt=0,reconcileAt=0,memberCursor='',jobRetries=new Map(),logBusy=false,reconcileBusy=false;

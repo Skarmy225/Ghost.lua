@@ -18,7 +18,11 @@ export async function supportRequest(path, { area = 'rest/v1', signal, ...init }
     headers: { apikey: config.supabaseServiceKey, Authorization: `Bearer ${config.supabaseServiceKey}`, 'Content-Type': 'application/json', ...(init.headers ?? {}) },
   });
   const bytes = response.body ? await readBounded(response, 131072) : Buffer.alloc(0);
-  if (!response.ok) throw Object.assign(new Error('Support service unavailable'), { status: response.status });
+  if (!response.ok) {
+    // Only a bare upper-case database code (e.g. KEY_USED) is kept; callers map it through their own allowlist.
+    let reason; try { const m = JSON.parse(bytes.toString('utf8'))?.message; if (typeof m === 'string' && /^[A-Z][A-Z_]{2,39}$/.test(m)) reason = m; } catch {}
+    throw Object.assign(new Error('Support service unavailable'), { status: response.status, ...(reason ? { reason } : {}) });
+  }
   if (!bytes.length) return null;
   try { return JSON.parse(bytes.toString('utf8')); } catch { throw new Error('Invalid support service response'); }
 }
@@ -123,6 +127,34 @@ export async function resetHwid(discordId, { signal } = {}) {
   const row = Array.isArray(result) && result.length === 1 ? result[0] : null;
   if (!row || typeof row.ok !== 'boolean' || ![null, undefined, 'NO_PLAN', 'NO_DEVICE', 'COOLDOWN'].includes(row.reason)) throw new Error('Invalid reset result');
   return { available: true, ok: row.ok, reason: row.reason ?? null, next_reset_at: dateValue(row.next_reset_at) };
+}
+
+/** Accepts any spacing/case and returns LITH-XXXXX-XXXXX-XXXXX-XXXXX, or '' when it cannot be a key. */
+export function normalizeLicenseKey(value) {
+  const clean = String(value ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/^LITH/, '');
+  return clean.length === 20 ? 'LITH-' + clean.match(/.{5}/g).join('-') : '';
+}
+const REDEEM_REASONS = new Set(['KEY_INVALID', 'KEY_USED', 'ALREADY_LIFETIME']);
+/** Redeems for the Discord user who clicked; the account is always resolved from that identity, never from input. */
+export async function redeemKeyFor(discordId, rawKey, { signal } = {}) {
+  if (!supportBackendEnabled()) return { available: false, ok: false };
+  const key = normalizeLicenseKey(rawKey);
+  if (!key) return { available: true, ok: false, reason: 'KEY_FORMAT' };
+  const userId = await resolveOwner(discordId, { signal });
+  if (!userId) return { available: true, ok: false, reason: 'NO_ACCOUNT' };
+  let rows;
+  try { rows = await supportRequest('rpc/redeem_license_key', { method: 'POST', body: JSON.stringify({ p_key: key, p_user: userId, p_discord: String(discordId) }), signal }); }
+  catch (e) { if (REDEEM_REASONS.has(e.reason)) return { available: true, ok: false, reason: e.reason }; throw e; }
+  const row = Array.isArray(rows) && rows.length === 1 ? rows[0] : null;
+  if (!row || !planValue(row.r_plan) || (row.r_expires_at !== null && !dateValue(row.r_expires_at))) throw new Error('Invalid redeem result');
+  return { available: true, ok: true, plan: row.r_plan, expires_at: dateValue(row.r_expires_at), previous_plan: planValue(row.r_previous_plan) };
+}
+/** Records that Discord now shows the plan role. Scoped to the caller's own account. */
+export async function markRoleSynced(discordId, { signal } = {}) {
+  const userId = await resolveOwner(discordId, { signal });
+  if (!userId) return false;
+  await supportRequest(`entitlements?user_id=eq.${userId}`, { method: 'PATCH', body: JSON.stringify({ role_synced: true }), headers: { Prefer: 'return=minimal' }, signal });
+  return true;
 }
 
 /** Existing optional read-only summary API remains available for legacy staff panels. */

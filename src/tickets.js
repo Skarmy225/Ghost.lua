@@ -71,6 +71,18 @@ function isStaff(member) {
   const perms = BigInt(member?.permissions || '0');
   return (!!config.staffRole && member?.roles?.includes(config.staffRole)) || !!(perms & (8n | 32n));
 }
+/** Anti-abuse gate for opening tickets. Staff and owners always pass. */
+export function ticketAccess(){const a=store.data.ticketAccess||{};return {verifiedOnly:a.verifiedOnly===true,minAge:a.minAge!==false};}
+export const TICKET_MIN_AGE_DAYS=7;
+export function ticketAccessDenied(member,now=Date.now()){
+  const id=member?.user?.id;if(!/^\d{17,20}$/.test(id||''))return notice('Not available','Could not identify your account.');
+  if(isStaff(member))return null;
+  const a=ticketAccess();
+  if(a.minAge&&now-Number((BigInt(id)>>22n)+1420070400000n)<TICKET_MIN_AGE_DAYS*86400000)return notice('Account too new',`Discord accounts must be at least ${TICKET_MIN_AGE_DAYS} days old to open a ticket. Please ask for help in the server instead.`);
+  const role=store.data.globalSetup?.verifiedRole;
+  if(a.verifiedOnly&&role&&!member.roles?.includes(role))return notice('Verify first','Verify your account in the server, then open a ticket.');
+  return null;
+}
 async function staffMessage(m) {
   if (isOwner(m.author.id) || m.member?.roles?.includes(config.staffRole)) return true;
   const roles = await rest.get(Routes.guildRoles(config.guildId));
@@ -133,6 +145,7 @@ export async function onInteraction(i) {
     return finish(i, notice('Panel posted', 'Customers can open tickets here.'));
   }
   if(i.type===3&&i.data?.custom_id==='support:open') {
+    const denied=ticketAccessDenied(i.member);if(denied)return reply(i,denied);
     const existing=await openTicketLimit(user.id);
     if(existing)return reply(i,notice('Ticket limit reached',`You can have ${config.ticketUserMaxOpen} open tickets. Continue in <#${existing}>.`));
     return rest.post(Routes.interactionCallback(i.id,i.token),{body:{type:9,data:ticketModal()}});
@@ -208,6 +221,7 @@ async function finishTicketClose(id,t,actor,actorName,options={}){
 const VIEW = 1024n, SEND = 2048n, EMBED = 16384n, ATTACH = 32768n, HISTORY = 65536n, MANAGE = 16n;
 const ALLOW = String(VIEW | SEND | EMBED | ATTACH | HISTORY);
 async function openTicket(i, user) {
+  const denied=ticketAccessDenied(i.member);if(denied)return denied;
   const existing = await openTicketLimit(user.id);
   if(existing)return notice('Ticket limit reached',`You can have ${config.ticketUserMaxOpen} open tickets. Continue in <#${existing}>.`);
   const kind=field(i.data,'kind')?.values?.[0]??field(i.data,'kind')?.value;
