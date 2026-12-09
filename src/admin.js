@@ -3,6 +3,7 @@ import {giveawayAdmin} from './giveaway.js';
 import {presenceAdmin} from './presence.js';
 import {rulesAdmin} from './server-rules.js';
 import {releaseUpdatesAdmin} from './release-updates.js';
+import {robloxUpdatesAdmin} from './roblox-updates.js';
 import {statAdminPanel} from './stat-channels.js';
 import {serverSourceDefinitions,validateServerSelections,inspectServerSources,SERVER_SCOPES,clearServerCache} from './server-context.js';
 import {adminCard} from './admin-layout.js';
@@ -48,6 +49,7 @@ export function adminPanel(page='home',notice=''){
  if(page==='rules')return rulesAdmin(notice);
  if(page==='presence')return presenceAdmin(notice);
  if(page==='updates')return releaseUpdatesAdmin(notice);
+ if(page==='robloxUpdates')return robloxUpdatesAdmin(notice);
  if(page==='giveaways')return giveawayAdmin(notice);
  if(page==='statChannels')return statAdminPanel(notice);
  if(page==='verification')return verificationAdmin(notice);
@@ -65,7 +67,7 @@ export function adminPanel(page='home',notice=''){
   title='Bot / Setup';description='General bot setup, separate from tickets and AI.';fields=[{name:'Website',value:config.siteUrl||'Not set'}];buttons=[btn('Website link','group:botSetup',1),go('Back','bot')];
  }else if(page==='functions'){
   title='Functions';description='Choose a function. Setup contains essentials; Settings opens all of its tuning parameters together.';colour=0x2ecc71;
-  buttons=[go('Ticket support','support',1),go('Verification','verification',3),go('Stat channels','statChannels',3),go('Giveaways','giveaways',3),go('Website updates','updates',3),go('Server rules','rules',1),go('Back','home')];
+  buttons=[go('Ticket support','support',1),go('Verification','verification',3),go('Stat channels','statChannels',3),go('Giveaways','giveaways',3),go('Website updates','updates',3),go('Roblox updates','robloxUpdates',1),go('Server rules','rules',1),go('Back','home')];
  }else if(page==='support'){
   title='Functions / Ticket support';description='Tickets and their AI assistant belong to the same support function. Setup contains essentials; Settings opens the detailed parameters together.';
   fields=[{name:'Tickets',value:`Moderator role: ${mention(config.staffRole)}\nCategory: ${mention(config.ticketCategory)}\nLogs: ${mention(config.logChannel)}`,inline:true},{name:'AI assistant',value:`Function: ${config.ticketAiEnabled===false?'Off':'On'}\nKey: ${config.activeAiName||'Not configured'}\n${config.aiDailyLimit} calls/day · ${config.aiMaxReplies} replies/ticket`,inline:true}];
