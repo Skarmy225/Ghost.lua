@@ -11,6 +11,7 @@ export const robloxVersionSource='https://weao.xyz/api/versions/';
 const platforms=['Windows','Mac','Android','iOS'],feeds=['current','future','past'];
 const feedLabels={current:'Live',future:'Upcoming',past:'Previous'};
 let timer,queue=Promise.resolve(),latest={},latestAt={},lastCheck=0,lastAttempt=0,retryAt=0,lastError='',stopped=true;
+const testPostedAt={};
 const next=fn=>{const job=queue.then(fn);queue=job.catch(()=>{});return job;};
 const settings=()=>({enabled:false,channel:'',platforms:['Windows'],upcoming:true,pingEveryone:true,upcomingRole:'',seen:[],baselines:[],...store.data.robloxUpdates,...(!store.data.robloxUpdates?.panelMode?{upcoming:true,pingEveryone:true}:{})});
 const scope=r=>`${r.feed}:${r.platform}`;
@@ -75,7 +76,7 @@ export function robloxUpdateCard(records,{forceUpcoming=false}={}){
   ...live.flatMap((r,n)=>[...(n?[divider()]:[]),{type:9,components:[detail(r)],accessory:download(r)}]),
  ]};
  const upcomingCard={type:17,accent_color:0xf1c40f,components:[
-  {type:10,content:'## 🟡 Upcoming Roblox update\nA new build is on the upcoming channel. It can still change before release.'+(forceUpcoming?'\n-# Private layout preview — no new update is being announced.':'')},divider(),
+  {type:10,content:'## 🟡 Upcoming Roblox update\nA new build is on the upcoming channel. It can still change before release.'},divider(),
   ...upcoming.flatMap((r,n)=>[...(n?[divider()]:[]),detail(r,true)]),
  ]};
  return {flags:32768,content:'',embeds:[],components:[currentCard,...(upcoming.length?[upcomingCard]:[])],allowed_mentions:{parse:[]}};
@@ -183,17 +184,21 @@ export async function handleRobloxUpdates(rest,i){
  if(i.guild_id!==config.guildId||!isOwner(i.member?.user?.id)){await rest.post(callback,{body:{type:4,data:{content:'Only bot owners can manage Roblox updates.',flags:64,allowed_mentions:{parse:[]}}}});return true;}
  const previewFeed=i.data.custom_id==='roblox:test-released'?'current':i.data.custom_id==='roblox:test-upcoming'?'future':null;
  if(previewFeed){
-  // A new private interaction response leaves the shared admin panel and delivery state untouched.
-  await rest.post(callback,{body:{type:5,data:{flags:64}}});let body;
+  // Post the real layout to the configured channel without changing delivery state or sending alerts.
+  await rest.post(callback,{body:{type:6}});let notice;
   try{await next(async()=>{
    const state=settings();
+   await validateChannel(rest,state.channel);
+   if(Date.now()-(testPostedAt[previewFeed]||0)<10000){notice='Wait a few seconds before posting this test again.';return;}
    const names=previewFeed==='future'?['current','future']:['current'];
    const records=names.every(feed=>latest[feed]&&Date.now()-latestAt[feed]<60000)?names.flatMap(feed=>latest[feed]):await manualSnapshot(['current','future']);
    const selected=records.filter(r=>state.platforms.includes(r.platform)&&(previewFeed==='future'||r.feed==='current'));
-   body=selected.some(r=>r.feed===previewFeed)?{...robloxUpdateCard(selected,{forceUpcoming:previewFeed==='future'}),flags:32768|64}:
-    {content:previewFeed==='future'?'WEAO does not provide upcoming builds for the selected platforms. Select Windows or Mac to preview an upcoming update.':'Current versions are unavailable for the selected platforms.',flags:64,allowed_mentions:{parse:[]}};
-  });}catch(e){if(e.retryAfter)retryAt=Date.now()+e.retryAfter*1000;safeLog('[roblox-preview]',e);body={content:'Preview unavailable. The source may be cooling down or unavailable; try again in a minute. Nothing was posted.',flags:64,allowed_mentions:{parse:[]}};}
-  await rest.patch(Routes.webhookMessage(config.appId,i.token),{body});return true;
+   if(!selected.some(r=>r.feed===previewFeed)){notice=previewFeed==='future'?'WEAO does not provide upcoming builds for the selected platforms. Select Windows or Mac to test an upcoming update.':'Current versions are unavailable for the selected platforms.';return;}
+   testPostedAt[previewFeed]=Date.now();
+   await rest.post(Routes.channelMessages(state.channel),{body:{...robloxUpdateCard(selected,{forceUpcoming:previewFeed==='future'}),nonce:i.id,enforce_nonce:true}});
+   notice='Panel posted in the updates channel.';
+  });}catch(e){if(e.retryAfter)retryAt=Date.now()+e.retryAfter*1000;safeLog('[roblox-preview]',e);notice='Could not confirm the test post. Check the updates channel and bot permissions before trying again.';}
+  await rest.patch(Routes.webhookMessage(config.appId,i.token),{body:robloxUpdatesAdmin(notice)});return true;
  }
  await rest.post(callback,{body:{type:6}});let notice;
  try{await next(async()=>{

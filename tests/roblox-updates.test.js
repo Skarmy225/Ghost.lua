@@ -94,19 +94,24 @@ test('inspection posts nothing; enable baselines safely and repeated toggles reu
  }finally{Date.now=realNow;global.fetch=fetchOriginal;}
 });
 
-test('released and upcoming tests are private exact-card previews and never change settings or post publicly',async()=>{
+test('released and upcoming tests post exact public cards in the configured channel without alerts or state changes',async()=>{
  reset();store.data.robloxUpdates.enabled=false;const before=structuredClone(store.data.robloxUpdates),realNow=Date.now;
  Date.now=()=>realNow()+300000;let requests=0;global.fetch=async url=>{requests++;return Response.json(row('Windows',url.endsWith('future')?2:1));};
- const responses=[],callbacks=[],rest={post:async(route,{body})=>{assert.ok(!route.startsWith('/channels/'));callbacks.push(body);},patch:async(route,{body})=>{assert.ok(route.startsWith('/webhooks/'));responses.push(body);}};
+ const rest=restMock(),responses=[],callbacks=[],post=rest.post;
+ rest.post=async(route,options)=>{if(!route.startsWith('/channels/'))callbacks.push(options.body);return post(route,options);};
+ rest.patch=async(route,{body})=>{assert.ok(route.startsWith('/webhooks/'));responses.push(body);};
  try{
   for(const action of ['test-released','test-upcoming'])await handleRobloxUpdates(rest,interaction(action));
-  assert.equal(requests,2);assert.ok(callbacks.every(c=>c.type===5&&c.data.flags===64));assert.ok(responses.every(r=>r.flags===(32768|64)));
-  assert.deepEqual(responses[0].components,robloxUpdateCard(decodeRobloxVersions(row('Windows',1),'current')).components);
-  assert.deepEqual(responses[1].components,robloxUpdateCard([...decodeRobloxVersions(row('Windows',1),'current'),...decodeRobloxVersions(row('Windows',2),'future')],{forceUpcoming:true}).components);
+  assert.equal(requests,2);assert.ok(callbacks.every(c=>c.type===6));assert.equal(rest.sent.length,2);
+  for(const body of rest.sent){assert.equal(body.flags,32768);assert.deepEqual(body.allowed_mentions,{parse:[]});assert.doesNotMatch(JSON.stringify(body),/Private layout|preview|test message/i);}
+  assert.deepEqual(rest.sent[0].components,robloxUpdateCard(decodeRobloxVersions(row('Windows',1),'current')).components);
+  assert.deepEqual(rest.sent[1].components,robloxUpdateCard([...decodeRobloxVersions(row('Windows',1),'current'),...decodeRobloxVersions(row('Windows',2),'future')],{forceUpcoming:true}).components);
   assert.deepEqual(store.data.robloxUpdates,before);assert.equal(store.data.auditOutbox.length,0);
-  store.data.robloxUpdates.platforms=['iOS'];await handleRobloxUpdates(rest,interaction('test-upcoming'));assert.match(responses.at(-1).content,/Select Windows or Mac/);assert.equal(requests,2);
-  const ui=JSON.stringify(robloxUpdatesAdmin());assert.match(ui,/Test released/);assert.match(ui,/Test upcoming/);
-  const unauthorized={...interaction('test-released'),member:{user:{id:'333333333333333333'}}};await handleRobloxUpdates(rest,unauthorized);assert.equal(callbacks.at(-1).type,4);assert.equal(callbacks.at(-1).data.flags,64);assert.equal(requests,2);
+  await handleRobloxUpdates(rest,interaction('test-released'));assert.equal(rest.sent.length,2);assert.match(JSON.stringify(responses.at(-1)),/Wait a few seconds/);
+  Date.now=()=>realNow()+320000;
+  store.data.robloxUpdates.platforms=['iOS'];await handleRobloxUpdates(rest,interaction('test-upcoming'));assert.match(JSON.stringify(responses.at(-1)),/Select Windows or Mac/);assert.equal(requests,2);assert.equal(rest.sent.length,2);
+  const unauthorized={...interaction('test-released'),member:{user:{id:'333333333333333333'}}};await handleRobloxUpdates(rest,unauthorized);assert.equal(callbacks.at(-1).type,4);assert.equal(callbacks.at(-1).data.flags,64);assert.equal(rest.sent.length,2);
+  store.data.robloxUpdates.channel='';await handleRobloxUpdates(rest,interaction('test-released'));assert.equal(rest.sent.length,2);
  }finally{Date.now=realNow;global.fetch=fetchOriginal;}
 });
 
