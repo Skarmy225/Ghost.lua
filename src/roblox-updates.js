@@ -1,4 +1,4 @@
-import {createHash} from 'node:crypto';
+import {createHash,randomBytes} from 'node:crypto';
 import {Routes} from '@discordjs/core';
 import {config} from './config.js';
 import {store,isOwner} from './settings.js';
@@ -12,7 +12,7 @@ const platforms=['Windows','Mac','Android','iOS'],feeds=['current','future','pas
 const feedLabels={current:'Live',future:'Upcoming',past:'Previous'};
 let timer,queue=Promise.resolve(),latest={},latestAt={},lastCheck=0,lastAttempt=0,retryAt=0,lastError='',stopped=true;
 const next=fn=>{const job=queue.then(fn);queue=job.catch(()=>{});return job;};
-const settings=()=>({enabled:false,channel:'',platforms:['Windows'],upcoming:false,seen:[],baselines:[],...store.data.robloxUpdates});
+const settings=()=>({enabled:false,channel:'',platforms:['Windows'],upcoming:true,pingEveryone:true,upcomingRole:'',seen:[],baselines:[],...store.data.robloxUpdates,...(!store.data.robloxUpdates?.panelMode?{upcoming:true,pingEveryone:true}:{})});
 const scope=r=>`${r.feed}:${r.platform}`;
 const identity=r=>`${scope(r)}:${r.build}`;
 const selectedFeeds=state=>state.upcoming?['current','future']:['current'];
@@ -59,33 +59,41 @@ async function manualSnapshot(names){
  lastAttempt=Date.now();return snapshot(names);
 }
 function relevant(records,state){
- const selected=records.filter(r=>state.platforms.includes(r.platform));
+ const selected=records.filter(r=>state.platforms.includes(r.platform)&&selectedFeeds(state).includes(r.feed));
  for(const platform of state.platforms)if(!selected.some(r=>r.feed==='current'&&r.platform===platform))throw new Error('A selected platform is missing from the source.');
+ for(const platform of state.platforms.filter(p=>['Windows','Mac'].includes(p)))if(state.upcoming&&!selected.some(r=>r.feed==='future'&&r.platform===platform))throw new Error('Upcoming platform data is missing from the source.');
  return selected;
 }
-export function robloxUpdateCard(records){
- return {flags:32768,components:records.map(r=>({type:17,accent_color:r.feed==='future'?0xf1c40f:0x2ecc71,components:[
-  {type:10,content:r.feed==='future'?'# Upcoming Roblox update':'# Roblox updated'},
+const upcomingRecords=records=>records.filter(r=>r.feed==='future'&&!records.some(live=>live.feed==='current'&&live.platform===r.platform&&live.build===r.build));
+export function robloxUpdateCard(records,{forceUpcoming=false}={}){
+ const live=records.filter(r=>r.feed==='current'),upcoming=forceUpcoming?records.filter(r=>r.feed==='future'):upcomingRecords(records);
+ const detail=r=>({type:10,content:`**${r.platform}**\n**Version** \`${r.version}\`${r.build.startsWith('version-')?`\n**Version hash** \`${r.build}\``:''}\n**${r.feed==='future'?'Detected':'Released'}** <t:${r.timestamp}:R>`});
+ const download=r=>({type:2,style:5,label:`Download Roblox · ${r.platform}`,url:r.platform==='Windows'?'https://setup.rbxcdn.com/RobloxPlayerInstaller.exe':r.platform==='Mac'?'https://setup.rbxcdn.com/mac/Roblox.dmg':'https://www.roblox.com/download'});
+ return {flags:32768,content:'',embeds:[],components:[{type:17,accent_color:upcoming.length?0xf1c40f:0x2ecc71,components:[
+  {type:10,content:'# Roblox versions'+(forceUpcoming?'\n-# Private layout preview — no new update is being announced.':'')},
   {type:14,divider:true,spacing:1},
-  {type:10,content:[
-   ...(r.build.startsWith('version-')?[`**Version hash**\n\`${r.build}\``]:[]),
-   `**Version**\n\`${r.version}\``,
-   `**Platform**\n${r.platform}`,
-   `**Status**\n${r.feed==='future'?'🟡 Upcoming':'🟢 Live'}`,
-   `**${r.feed==='future'?'Detected':'Released'}**\n<t:${r.timestamp}:R>`,
-  ].join('\n\n')},
- ]})),allowed_mentions:{parse:[]}};
+  {type:10,content:'## 🟢 Current version\nThe live Roblox client currently used by players.'},
+  ...live.map(detail),
+  ...(live.length?[{type:1,components:live.map(download)}]:[]),
+  {type:14,divider:true,spacing:1},
+  ...(upcoming.length?[{type:10,content:'## 🟡 Upcoming update detected\nA different build is on the upcoming channel. It may change before release.'},...upcoming.map(detail)]:[{type:10,content:'No upcoming update detected.'}]),
+ ]}],allowed_mentions:{parse:[]}};
 }
-async function validateChannel(rest,id){
+async function validateChannel(rest,id,ping=false){
  if(!snowflake(id))throw new Error('Select a channel first.');
  const [channel,roles,bot]=await Promise.all([rest.get(Routes.channel(id)),rest.get(Routes.guildRoles(config.guildId)),rest.get(Routes.guildMember(config.guildId,config.appId))]);
  if(channel.guild_id!==config.guildId||![0,5].includes(channel.type))throw new Error('Select a text or announcement channel in this server.');
- const permissions=channelPermissions(roles,bot,channel),required=1024n|2048n|16384n|65536n;
- if(permissions===null||(permissions&required)!==required)throw new Error('Lithium needs View Channel, Send Messages, Embed Links and Read Message History.');
+ const permissions=channelPermissions(roles,bot,channel),required=1024n|2048n|16384n|65536n|(ping?131072n:0n);
+ if(permissions===null||(permissions&required)!==required)throw new Error('Lithium needs View/Send, Embed Links, Read Message History'+(ping?' and Mention @everyone.':'.'));
+}
+async function validateUpcomingRole(rest,id){
+ if(!snowflake(id)||id===config.guildId)throw new Error('Choose an upcoming-alert role, not @everyone.');
+ const roles=await rest.get(Routes.guildRoles(config.guildId)),role=roles.find(r=>r.id===id);
+ if(!role||role.managed)throw new Error('Choose an existing non-managed role in this server.');return role;
 }
 async function save(state,actor){
  const old=store.data.robloxUpdates;
- const audit=actor?stageAudit(store,{category:'admin',action:'roblox_updates.settings_changed',actor,before:old?{enabled:old.enabled,channel:old.channel,platforms:old.platforms,upcoming:old.upcoming}:null,after:{enabled:state.enabled,channel:state.channel,platforms:state.platforms,upcoming:state.upcoming}}):null;
+ const audit=actor?stageAudit(store,{category:'admin',action:'roblox_updates.settings_changed',actor,before:old?{enabled:old.enabled,channel:old.channel,platforms:old.platforms,upcoming:old.upcoming,pingEveryone:old.pingEveryone,upcomingRole:old.upcomingRole}:null,after:{enabled:state.enabled,channel:state.channel,platforms:state.platforms,upcoming:state.upcoming,pingEveryone:state.pingEveryone,upcomingRole:state.upcomingRole}}):null;
  store.data.robloxUpdates=structuredClone(state);
  try{await store.save();}catch(e){store.data.robloxUpdates=old;if(audit)unstageAudit(store,audit);throw e;}
 }
@@ -94,45 +102,77 @@ function baseline(state,records){
  state.seen=[...new Set(state.seen)].slice(-512);
 }
 function delivered(state,pending,message){
- state.seen=[...new Set([...state.seen,...pending.keys])].slice(-512);
- state.lastPosted={channel:pending.channel,message};delete state.pending;
+ if(pending.kind==='panel')state.panel={channel:pending.channel,message,hash:pending.hash};
+ else{state.seen=[...new Set([...state.seen,...(pending.keys||[])])].slice(-512);state.lastPosted={channel:pending.channel,message};}
+ delete state.pending;
 }
-export async function checkRobloxUpdates(rest,{fetcher=fetch}={}){
+export async function checkRobloxUpdates(rest,{fetcher=fetch,records:supplied}={}){
  const state=structuredClone(settings());if(!state.enabled||!state.channel)return;
  // Persist intent before delivery. A restart can recover a confirmed post or pause for inspection.
  if(state.pending){
   const messages=await rest.get(Routes.channelMessages(state.pending.channel),{query:new URLSearchParams({limit:'100'})});
   const found=messages.find(m=>m.author?.id===config.appId&&String(m.nonce)===state.pending.nonce);
-  if(!found){lastError='Delivery uncertain. Check the channel, then skip the uncertain update below. Nothing was resent.';return;}
+  if(!found){lastError='Delivery uncertain. Check the channel, then use Resume after checking. Nothing was resent.';return;}
   delivered(state,state.pending,found.id);await save(state);
  }
- lastAttempt=Date.now();const records=relevant(await snapshot(selectedFeeds(state),fetcher),state);
+ lastAttempt=Date.now();const records=relevant(supplied??await snapshot(selectedFeeds(state),fetcher),state);
+ // Switch the old announcement stream to a persistent panel without announcing historical versions.
+ const migrating=!state.panelMode;if(migrating){state.panelMode=1;state.baselines=[];}
  const oldBaselines=JSON.stringify(state.baselines);baseline(state,records);
  if(JSON.stringify(state.baselines)!==oldBaselines)await save(state);
- const changed=records.filter(r=>!state.seen.includes(identity(r)));if(!changed.length)return;
+ const changed=[...records.filter(r=>r.feed==='current'),...upcomingRecords(records)].filter(r=>!state.seen.includes(identity(r)));
  await validateChannel(rest,state.channel);
- const keys=changed.map(identity),nonce='rv'+createHash('sha256').update(state.channel+':'+keys.join('|')).digest('hex').slice(0,22);
- state.pending={channel:state.channel,keys,nonce};await save(state);
- const message=await rest.post(Routes.channelMessages(state.channel),{body:{...robloxUpdateCard(changed),nonce,enforce_nonce:true}});
- delivered(state,state.pending,message.id);await save(state);
+ const body=robloxUpdateCard(records),hash=createHash('sha256').update(JSON.stringify(body)).digest('hex');
+ if(migrating&&!state.panel&&state.lastPosted?.channel===state.channel&&snowflake(state.lastPosted.message))state.panel={channel:state.channel,message:state.lastPosted.message,hash:''};
+ if(state.panel){
+  try{
+   const message=await rest.get(Routes.channelMessage(state.panel.channel,state.panel.message));
+   if(message.author?.id!==config.appId)throw new Error('Saved panel is not owned by Lithium.');
+   if(state.panel.channel!==state.channel)throw new Error('Panel destination changed; move the panel using setup.');
+   if(state.panel.hash!==hash){await rest.patch(Routes.channelMessage(state.channel,state.panel.message),{body});state.panel.hash=hash;await save(state);}
+  }catch(e){if(e.status!==404)throw e;delete state.panel;await save(state);}
+ }
+ if(!state.panel){
+  const nonce='rp'+randomBytes(11).toString('hex');state.pending={kind:'panel',channel:state.channel,nonce,hash};await save(state);
+  const message=await rest.post(Routes.channelMessages(state.channel),{body:{...body,nonce,enforce_nonce:true}});
+  delivered(state,state.pending,message.id);await save(state);
+ }
+ if(state.retiredPanel){
+  try{const old=await rest.get(Routes.channelMessage(state.retiredPanel.channel,state.retiredPanel.message));if(old.author?.id!==config.appId)throw new Error('Previous panel is not owned by Lithium.');await rest.delete(Routes.channelMessage(state.retiredPanel.channel,state.retiredPanel.message));delete state.retiredPanel;await save(state);}catch(e){if(e.status===404){delete state.retiredPanel;await save(state);}else{lastError='Current panel works; the previous panel could not be removed. Check its channel permissions.';safeLog('[roblox-old-panel]',e);}}
+ }
+ if(!changed.length)return;
+ for(const feed of ['current','future']){
+  const updates=changed.filter(r=>r.feed===feed);if(!updates.length)continue;
+  const keys=updates.map(identity),live=feed==='current';
+  if(live?!state.pingEveryone:!state.upcomingRole){state.seen=[...new Set([...state.seen,...keys])].slice(-512);await save(state);continue;}
+  if(live)await validateChannel(rest,state.channel,true);
+  else{const role=await validateUpcomingRole(rest,state.upcomingRole);await validateChannel(rest,state.channel,!role.mentionable);}
+  const nonce='rn'+createHash('sha256').update(state.channel+':'+keys.join('|')).digest('hex').slice(0,22);
+  state.pending={kind:'notification',channel:state.channel,keys,nonce};await save(state);
+  const content=`${live?'@everyone':`<@&${state.upcomingRole}>`}\n${live?'🟢 **Roblox updated**':'🟡 **Upcoming Roblox update detected**'} · ${updates.map(r=>r.platform).join(', ')}\nhttps://discord.com/channels/${config.guildId}/${state.channel}/${state.panel.message}`;
+  const message=await rest.post(Routes.channelMessages(state.channel),{body:{content,nonce,enforce_nonce:true,allowed_mentions:live?{parse:['everyone'],users:[],roles:[]}:{parse:[],users:[],roles:[state.upcomingRole]}}});
+  delivered(state,state.pending,message.id);await save(state);
+ }
 }
 const button=(label,action,style=2)=>({type:2,style,label,custom_id:'roblox:'+action});
 export function robloxUpdatesAdmin(notice=''){
  const state=settings();
  const versions=feeds.map(feed=>({name:feedLabels[feed]+' versions',value:latest[feed]?.map(r=>`**${r.platform}** · ${r.version}\n\`${r.build}\` · <t:${r.timestamp}:R>`).join('\n')||'Use Check versions to load.'}));
- return adminCard({title:'Functions / Roblox updates',description:'Track Roblox releases separately from Lithium website updates. Setup never posts old versions or pings members.',color:state.enabled?0x2ecc71:0xd7263d,fields:[
-  {name:'Delivery',value:`${state.enabled?'On':'Off'} · ${state.channel?`<#${state.channel}>`:'Channel not set'}\nPlatforms: ${state.platforms.join(', ')} · Upcoming alerts: ${state.upcoming?'On':'Off'}`},
+ return adminCard({title:'Functions / Roblox updates',description:'One panel updates in place. Separate alerts notify @everyone for live releases and only the selected role for upcoming builds. Setup, previews and unchanged checks never ping.',color:state.enabled?0x2ecc71:0xd7263d,fields:[
+  {name:'Delivery',value:`${state.enabled?'On':'Off'} · ${state.channel?`<#${state.channel}>`:'Channel not set'}\nPlatforms: ${state.platforms.join(', ')} · Upcoming: ${state.upcoming?'On':'Off'} · Live @everyone: ${state.pingEveryone?'On':'Off'}\nUpcoming alerts: ${state.upcomingRole?`<@&${state.upcomingRole}>`:'Choose a role below; upcoming alerts are not sent until selected.'}${state.panel?`\n[Open version panel](https://discord.com/channels/${config.guildId}/${state.panel.channel}/${state.panel.message})`:''}`},
   {name:'Source',value:'WEAO · checked every five minutes while enabled. Upcoming builds can change before release; they do not prove Lithium compatibility.'},
   ...versions,{name:'Status',value:lastError||(!lastCheck?'Not checked yet':`Last successful check <t:${Math.floor(lastCheck/1000)}:R>`)},
-  ...(state.pending?[{name:'Delivery paused',value:'A post may already exist. Check the destination before skipping it; skipping will not post anything.'}]:[]),
+  ...(state.pending?[{name:'Delivery paused',value:'A panel or alert may already exist. Check the destination before resuming; resuming skips an uncertain alert or allows a fresh panel.'}]:[]),
   ...(notice?[{name:'Result',value:notice}]:[])
  ],components:[
-  {type:10,content:'**Roblox updates channel**\nNew selected-platform releases will be posted here.'},
+  {type:10,content:'**Roblox updates channel**\nThe panel and separate alerts appear here. Live @everyone alerts require Mention @everyone permission.'},
   {type:1,components:[{type:8,custom_id:'roblox:channel',placeholder:'Roblox updates channel',channel_types:[0,5],min_values:1,max_values:1,...(state.channel?{default_values:[{id:state.channel,type:'channel'}]}:{})}]},
   {type:10,content:'**Tracked platforms**\nChoose which platforms receive automatic posts.'},
   {type:1,components:[{type:3,custom_id:'roblox:platforms',placeholder:'Tracked platforms',min_values:1,max_values:4,options:platforms.map(p=>({label:p,value:p,default:state.platforms.includes(p)}))}]},
-  {type:1,components:[button('Test released','test-released',3),button('Test upcoming','test-upcoming',1)]},
-  {type:1,components:[button(state.enabled?'Tracker: On':'Tracker: Off','toggle',state.enabled?3:4),button(state.upcoming?'Upcoming: On':'Upcoming: Off','upcoming',state.upcoming?3:2),button('Check versions','check',1),...(state.pending?[button('Skip uncertain update','skip',4)]:[]),{type:2,style:2,label:'Back',custom_id:'admin:page:functions'}]}
+  {type:10,content:'**Upcoming alert role**\nOnly this role is pinged for upcoming builds. Make it mentionable or give Lithium Mention @everyone permission.'},
+  {type:1,components:[{type:6,custom_id:'roblox:role',placeholder:'Role for upcoming alerts',min_values:0,max_values:1,...(state.upcomingRole?{default_values:[{id:state.upcomingRole,type:'role'}]}:{})}]},
+  {type:1,components:[button('Test released','test-released',3),button('Test upcoming','test-upcoming',1),button('Refresh panel','refresh',1),...(state.pending?[button('Resume after checking','skip',4)]:[]),{type:2,style:2,label:'Back',custom_id:'admin:page:functions'}]},
+  {type:1,components:[button(state.enabled?'Tracker: On':'Tracker: Off','toggle',state.enabled?3:4),button(state.upcoming?'Upcoming: On':'Upcoming: Off','upcoming',state.upcoming?3:2),button(state.pingEveryone?'Live @everyone: On':'Live @everyone: Off','pings',state.pingEveryone?3:2),button('Check versions','check',1)]}
  ]});
 }
 export async function handleRobloxUpdates(rest,i){
@@ -145,10 +185,10 @@ export async function handleRobloxUpdates(rest,i){
   await rest.post(callback,{body:{type:5,data:{flags:64}}});let body;
   try{await next(async()=>{
    const state=settings();
-   const records=latest[previewFeed]&&Date.now()-latestAt[previewFeed]<60000?latest[previewFeed]:
-    (await manualSnapshot(['current','future'])).filter(r=>r.feed===previewFeed);
-   const selected=records.filter(r=>state.platforms.includes(r.platform));
-   body=selected.length?{...robloxUpdateCard(selected),flags:32768|64}:
+   const names=previewFeed==='future'?['current','future']:['current'];
+   const records=names.every(feed=>latest[feed]&&Date.now()-latestAt[feed]<60000)?names.flatMap(feed=>latest[feed]):await manualSnapshot(['current','future']);
+   const selected=records.filter(r=>state.platforms.includes(r.platform)&&(previewFeed==='future'||r.feed==='current'));
+   body=selected.some(r=>r.feed===previewFeed)?{...robloxUpdateCard(selected,{forceUpcoming:previewFeed==='future'}),flags:32768|64}:
     {content:previewFeed==='future'?'WEAO does not provide upcoming builds for the selected platforms. Select Windows or Mac to preview an upcoming update.':'Current versions are unavailable for the selected platforms.',flags:64,allowed_mentions:{parse:[]}};
   });}catch(e){if(e.retryAfter)retryAt=Date.now()+e.retryAfter*1000;safeLog('[roblox-preview]',e);body={content:'Preview unavailable. The source may be cooling down or unavailable; try again in a minute. Nothing was posted.',flags:64,allowed_mentions:{parse:[]}};}
   await rest.patch(Routes.webhookMessage(config.appId,i.token),{body});return true;
@@ -160,21 +200,26 @@ export async function handleRobloxUpdates(rest,i){
    if(Date.now()<retryAt||lastAttempt&&Date.now()-lastAttempt<60000){notice='The source was just checked or is cooling down. Its latest result is shown above.';return;}
    await manualSnapshot(feeds);notice='Current, upcoming and previous versions loaded. Nothing was posted.';return;
   }
-  if(action==='skip'&&state.pending){delivered(state,state.pending,null);await save(state,i.member.user.id);lastError='';notice='Uncertain update skipped. Nothing was posted.';return;}
+  if(action==='skip'&&state.pending){if(state.pending.kind==='panel')delete state.pending;else delivered(state,state.pending,null);await save(state,i.member.user.id);lastError='';notice='Resumed after your channel check. No alert was resent.';return;}
   if(action==='toggle'&&state.enabled){state.enabled=false;await save(state,i.member.user.id);notice='Tracker paused.';return;}
   if(state.pending)throw new Error('Resolve the uncertain delivery before changing setup.');
-  if(action==='channel'){const id=i.data.values?.[0];await validateChannel(rest,id);state.channel=id;state.baselines=[];notice='Channel saved. Nothing was posted.';}
+  if(action==='refresh'){
+   if(!state.enabled)throw new Error('Enable the tracker first.');const records=await manualSnapshot(selectedFeeds(state));await checkRobloxUpdates(rest,{records});notice='Version panel refreshed. Only genuinely new builds can trigger an alert.';return;
+  }
+  if(action==='channel'){const id=i.data.values?.[0];await validateChannel(rest,id,state.enabled&&state.pingEveryone);if(state.panel&&state.panel.channel!==id){state.retiredPanel=state.panel;delete state.panel;}state.channel=id;state.baselines=[];notice='Channel saved. The panel will appear on the next enabled check; setup will not ping.';}
+  else if(action==='role'){const id=i.data.values?.[0]||'';if(id)await validateUpcomingRole(rest,id);state.upcomingRole=id;notice=id?'Upcoming alerts will ping only the selected role.':'Upcoming role cleared. The panel still tracks builds, but upcoming alerts will not ping.';}
   else if(action==='platforms'){
    const values=i.data.values;if(!Array.isArray(values)||!values.length||values.length>4||new Set(values).size!==values.length||values.some(p=>!platforms.includes(p)))throw new Error('Choose at least one valid platform.');
    state.platforms=platforms.filter(p=>values.includes(p));state.baselines=state.baselines.filter(s=>state.platforms.includes(s.split(':')[1]));notice='Platforms saved. Existing builds on newly selected platforms will be skipped.';
   }else if(action==='upcoming'){state.upcoming=!state.upcoming;state.baselines=state.baselines.filter(s=>!s.startsWith('future:'));notice='Upcoming-build alerts '+(state.upcoming?'enabled. Existing builds will be skipped.':'disabled.');}
+  else if(action==='pings'){state.pingEveryone=!state.pingEveryone;if(state.enabled&&state.pingEveryone)await validateChannel(rest,state.channel,true);notice=state.pingEveryone?'New builds will notify @everyone once.':'Everyone alerts paused; the version panel will still update.';}
   else if(action==='toggle'){
    if(Date.now()<retryAt)throw new Error('The version source is cooling down. Try later.');
-   await validateChannel(rest,state.channel);const records=relevant(await manualSnapshot(selectedFeeds(state)),state);
-   state.enabled=true;state.baselines=[];baseline(state,records);notice='Tracker enabled. Current versions were saved as the baseline; only future changes will post.';
+   await validateChannel(rest,state.channel,state.pingEveryone);const records=relevant(await manualSnapshot(selectedFeeds(state)),state);
+   state.enabled=true;state.panelMode=1;state.baselines=[];baseline(state,records);await save(state,i.member.user.id);await checkRobloxUpdates(rest,{records});notice='Version panel ready. Existing builds were baselined without a ping; new builds will update this panel.';return;
   }else throw new Error('Unknown Roblox updates control.');
   await save(state,i.member.user.id);
- });}catch(e){if(e.retryAfter)retryAt=Date.now()+e.retryAfter*1000;safeLog('[roblox-settings]',e);notice='Not changed. '+(e.retryAfter?'WEAO is rate-limiting requests; the tracker will wait.':'Check channel permissions and the version source, or resolve any uncertain delivery.');}
+ });}catch(e){if(e.retryAfter)retryAt=Date.now()+e.retryAfter*1000;safeLog('[roblox-settings]',e);notice=e.retryAfter?'WEAO is rate-limiting requests; the tracker will wait.':'Could not finish. Check View/Send, Read History and Mention @everyone permissions, the source, or any uncertain delivery. Saved settings are retained.';}
  await rest.patch(Routes.webhookMessage(config.appId,i.token),{body:robloxUpdatesAdmin(notice)});return true;
 }
 export function startRobloxUpdates(rest){
