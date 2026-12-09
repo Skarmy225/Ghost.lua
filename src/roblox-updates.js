@@ -10,7 +10,7 @@ import {readBounded,safeLog,snowflake} from './security.js';
 export const robloxVersionSource='https://weao.xyz/api/versions/';
 const platforms=['Windows','Mac','Android','iOS'],feeds=['current','future','past'];
 const feedLabels={current:'Live',future:'Upcoming',past:'Previous'};
-let timer,queue=Promise.resolve(),latest={},lastCheck=0,lastAttempt=0,retryAt=0,lastError='',stopped=true;
+let timer,queue=Promise.resolve(),latest={},latestAt={},lastCheck=0,lastAttempt=0,retryAt=0,lastError='',stopped=true;
 const next=fn=>{const job=queue.then(fn);queue=job.catch(()=>{});return job;};
 const settings=()=>({enabled:false,channel:'',platforms:['Windows'],upcoming:false,seen:[],baselines:[],...store.data.robloxUpdates});
 const scope=r=>`${r.feed}:${r.platform}`;
@@ -49,12 +49,12 @@ export async function fetchRobloxVersions(feed='current',fetcher=fetch){
 }
 async function snapshot(names,fetcher=fetch){
  const batches=await Promise.all(names.map(name=>fetchRobloxVersions(name,fetcher)));
- for(let n=0;n<names.length;n++)latest[names[n]]=batches[n];
+ for(let n=0;n<names.length;n++){latest[names[n]]=batches[n];latestAt[names[n]]=Date.now();}
  lastCheck=Date.now();lastError='';return batches.flat();
 }
 async function manualSnapshot(names){
  if(Date.now()<retryAt)throw new Error('The source is cooling down.');
- if(lastCheck&&Date.now()-lastCheck<60000&&names.every(name=>latest[name]))return names.flatMap(name=>latest[name]);
+ if(names.every(name=>latest[name]&&Date.now()-latestAt[name]<60000))return names.flatMap(name=>latest[name]);
  if(lastAttempt&&Date.now()-lastAttempt<60000)throw new Error('Wait one minute before checking the source again.');
  lastAttempt=Date.now();return snapshot(names);
 }
@@ -123,6 +123,7 @@ export function robloxUpdatesAdmin(notice=''){
   {type:1,components:[{type:8,custom_id:'roblox:channel',placeholder:'Roblox updates channel',channel_types:[0,5],min_values:1,max_values:1,...(state.channel?{default_values:[{id:state.channel,type:'channel'}]}:{})}]},
   {type:10,content:'**Tracked platforms**\nChoose which platforms receive automatic posts.'},
   {type:1,components:[{type:3,custom_id:'roblox:platforms',placeholder:'Tracked platforms',min_values:1,max_values:4,options:platforms.map(p=>({label:p,value:p,default:state.platforms.includes(p)}))}]},
+  {type:1,components:[button('Test released','test-released',3),button('Test upcoming','test-upcoming',1)]},
   {type:1,components:[button(state.enabled?'Tracker: On':'Tracker: Off','toggle',state.enabled?3:4),button(state.upcoming?'Upcoming: On':'Upcoming: Off','upcoming',state.upcoming?3:2),button('Check versions','check',1),...(state.pending?[button('Skip uncertain update','skip',4)]:[]),{type:2,style:2,label:'Back',custom_id:'admin:page:functions'}]}
  ]});
 }
@@ -130,6 +131,20 @@ export async function handleRobloxUpdates(rest,i){
  if(i.type!==3||!i.data?.custom_id?.startsWith('roblox:'))return false;
  const callback=Routes.interactionCallback(i.id,i.token);
  if(i.guild_id!==config.guildId||!isOwner(i.member?.user?.id)){await rest.post(callback,{body:{type:4,data:{content:'Only bot owners can manage Roblox updates.',flags:64,allowed_mentions:{parse:[]}}}});return true;}
+ const previewFeed=i.data.custom_id==='roblox:test-released'?'current':i.data.custom_id==='roblox:test-upcoming'?'future':null;
+ if(previewFeed){
+  // A new private interaction response leaves the shared admin panel and delivery state untouched.
+  await rest.post(callback,{body:{type:5,data:{flags:64}}});let body;
+  try{await next(async()=>{
+   const state=settings();
+   const records=latest[previewFeed]&&Date.now()-latestAt[previewFeed]<60000?latest[previewFeed]:
+    (await manualSnapshot(['current','future'])).filter(r=>r.feed===previewFeed);
+   const selected=records.filter(r=>state.platforms.includes(r.platform));
+   body=selected.length?{...robloxUpdateCard(selected),content:'Private preview · nothing was posted to your updates channel.',flags:64}:
+    {content:previewFeed==='future'?'WEAO does not provide upcoming builds for the selected platforms. Select Windows or Mac to preview an upcoming update.':'Current versions are unavailable for the selected platforms.',flags:64,allowed_mentions:{parse:[]}};
+  });}catch(e){if(e.retryAfter)retryAt=Date.now()+e.retryAfter*1000;safeLog('[roblox-preview]',e);body={content:'Preview unavailable. The source may be cooling down or unavailable; try again in a minute. Nothing was posted.',flags:64,allowed_mentions:{parse:[]}};}
+  await rest.patch(Routes.webhookMessage(config.appId,i.token),{body});return true;
+ }
  await rest.post(callback,{body:{type:6}});let notice;
  try{await next(async()=>{
   const action=i.data.custom_id.slice(7),state=structuredClone(settings());
