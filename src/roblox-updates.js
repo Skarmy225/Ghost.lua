@@ -64,17 +64,17 @@ function relevant(records,state){
  return selected;
 }
 export function robloxUpdateCard(records){
- return {embeds:records.map(r=>({
-  color:r.feed==='future'?0xf1c40f:0x2ecc71,
-  title:r.feed==='future'?'An upcoming Roblox update has been detected!':'A Roblox update has been detected!',
-  description:r.feed==='future'?'A build has appeared on Roblox’s upcoming channel. It may change before release.':'Roblox has just updated! This version is now being used by players.',
-  fields:[
-   ...(r.build.startsWith('version-')?[{name:'Version hash',value:`\`${r.build}\``}]:[]),
-   {name:'Version',value:`\`${r.version}\``},
-   {name:'Platform',value:r.platform},
-  ],
-  footer:{text:'Roblox updates · WEAO'},timestamp:new Date(r.timestamp*1000).toISOString(),
- })),allowed_mentions:{parse:[]}};
+ return {flags:32768,components:records.map(r=>({type:17,accent_color:r.feed==='future'?0xf1c40f:0x2ecc71,components:[
+  {type:10,content:r.feed==='future'?'# Upcoming Roblox update':'# Roblox updated'},
+  {type:14,divider:true,spacing:1},
+  {type:10,content:[
+   ...(r.build.startsWith('version-')?[`**Version hash**\n\`${r.build}\``]:[]),
+   `**Version**\n\`${r.version}\``,
+   `**Platform**\n${r.platform}`,
+   `**Status**\n${r.feed==='future'?'🟡 Upcoming':'🟢 Live'}`,
+   `**${r.feed==='future'?'Detected':'Released'}**\n<t:${r.timestamp}:R>`,
+  ].join('\n\n')},
+ ]})),allowed_mentions:{parse:[]}};
 }
 async function validateChannel(rest,id){
  if(!snowflake(id))throw new Error('Select a channel first.');
@@ -148,7 +148,7 @@ export async function handleRobloxUpdates(rest,i){
    const records=latest[previewFeed]&&Date.now()-latestAt[previewFeed]<60000?latest[previewFeed]:
     (await manualSnapshot(['current','future'])).filter(r=>r.feed===previewFeed);
    const selected=records.filter(r=>state.platforms.includes(r.platform));
-   body=selected.length?{...robloxUpdateCard(selected),content:'Private preview · nothing was posted to your updates channel.',flags:64}:
+   body=selected.length?{...robloxUpdateCard(selected),flags:32768|64}:
     {content:previewFeed==='future'?'WEAO does not provide upcoming builds for the selected platforms. Select Windows or Mac to preview an upcoming update.':'Current versions are unavailable for the selected platforms.',flags:64,allowed_mentions:{parse:[]}};
   });}catch(e){if(e.retryAfter)retryAt=Date.now()+e.retryAfter*1000;safeLog('[roblox-preview]',e);body={content:'Preview unavailable. The source may be cooling down or unavailable; try again in a minute. Nothing was posted.',flags:64,allowed_mentions:{parse:[]}};}
   await rest.patch(Routes.webhookMessage(config.appId,i.token),{body});return true;

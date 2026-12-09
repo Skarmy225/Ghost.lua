@@ -33,13 +33,13 @@ test('pinned API uses required user agent, bounds data, rejects redirects and re
 test('first enabled check skips existing builds; only selected platform changes are posted once',async()=>{
  reset();const rest=restMock();await checkRobloxUpdates(rest,{fetcher:fetcher(current())});assert.equal(rest.sent.length,0);
  await checkRobloxUpdates(rest,{fetcher:fetcher({...current(),...row('Mac',2)})});assert.equal(rest.sent.length,0);
- await checkRobloxUpdates(rest,{fetcher:fetcher(current(2))});assert.equal(rest.sent.length,1);assert.equal(rest.sent[0].embeds.length,1);assert.equal(rest.sent[0].embeds[0].fields.at(-1).value,'Windows');
+ await checkRobloxUpdates(rest,{fetcher:fetcher(current(2))});assert.equal(rest.sent.length,1);assert.equal(rest.sent[0].components.length,1);assert.match(JSON.stringify(rest.sent[0]),/Windows/);assert.doesNotMatch(JSON.stringify(rest.sent[0]),/Mac/);
  await checkRobloxUpdates(rest,{fetcher:fetcher(current(2))});assert.equal(rest.sent.length,1);assert.equal(rest.sent[0].nonce.length,24);assert.equal(rest.sent[0].enforce_nonce,true);assert.equal(store.data.robloxUpdates.pending,undefined);
 });
 test('newly selected platforms baseline quietly and upcoming builds stay labelled separately',async()=>{
  reset();const rest=restMock();await checkRobloxUpdates(rest,{fetcher:fetcher(current())});store.data.robloxUpdates.platforms=['Windows','Mac'];store.data.robloxUpdates.upcoming=true;
  await checkRobloxUpdates(rest,{fetcher:async url=>Response.json(url.endsWith('/future')?{...row('Windows',2),...row('Mac',2)}:current())});assert.equal(rest.sent.length,0);
- await checkRobloxUpdates(rest,{fetcher:async url=>Response.json(url.endsWith('/future')?{...row('Windows',3),...row('Mac',3)}:current())});assert.equal(rest.sent.length,1);assert.equal(rest.sent[0].embeds[0].title,'An upcoming Roblox update has been detected!');assert.match(rest.sent[0].embeds[0].description,/upcoming channel/);
+ await checkRobloxUpdates(rest,{fetcher:async url=>Response.json(url.endsWith('/future')?{...row('Windows',3),...row('Mac',3)}:current())});assert.equal(rest.sent.length,1);assert.equal(rest.sent[0].components[0].components[0].content,'# Upcoming Roblox update');assert.match(JSON.stringify(rest.sent[0]),/Upcoming/);
 });
 test('disabled tracker never fetches or posts; missing selected platform cannot advance state',async()=>{
  reset();const rest=restMock();store.data.robloxUpdates.enabled=false;await checkRobloxUpdates(rest,{fetcher:async()=>{throw new Error('must not fetch');}});
@@ -69,7 +69,7 @@ test('labelled channel/platform setup stays in the panel, posts nothing and audi
  reset();const rest=restMock();await handleRobloxUpdates(rest,interaction('channel',['444444444444444444']));await handleRobloxUpdates(rest,interaction('platforms',['Windows','iOS']));
  assert.equal(rest.sent.length,0);assert.equal(store.data.robloxUpdates.channel,'444444444444444444');assert.deepEqual(store.data.robloxUpdates.platforms,['Windows','iOS']);assert.equal(store.data.auditOutbox.length,2);
  const text=JSON.stringify(robloxUpdatesAdmin());assert.match(text,/Roblox updates channel/);assert.match(text,/Tracked platforms/);assert.match(text,/Upcoming: Off/);assert.ok(!text.includes('custom_id":"updates:'));
- const card=robloxUpdateCard(decodeRobloxVersions(current(),'current'));assert.deepEqual(card.allowed_mentions,{parse:[]});assert.equal(card.embeds[0].title,'A Roblox update has been detected!');assert.deepEqual(card.embeds[0].fields.map(f=>f.name),['Version hash','Version','Platform']);assert.equal(card.embeds[0].timestamp,new Date(1796749213000).toISOString());assert.deepEqual(card.embeds[2].fields.map(f=>f.name),['Version','Platform']);
+ const card=robloxUpdateCard(decodeRobloxVersions(current(),'current'));assert.deepEqual(card.allowed_mentions,{parse:[]});assert.equal(card.flags,32768);assert.equal(card.components[0].components[0].content,'# Roblox updated');assert.match(card.components[0].components[2].content,/<t:1796749213:R>/);assert.match(card.components[0].components[2].content,/Live/);assert.doesNotMatch(card.components[2].components[2].content,/Version hash/);assert.doesNotMatch(JSON.stringify(card),/WEAO|LITHIUM|compatibility|timestamp|footer/);
 });
 test('inspection posts nothing; enable baselines safely and repeated toggles reuse cached source',async()=>{
  reset();store.data.robloxUpdates.enabled=false;const rest=restMock(),realNow=Date.now;let count=0;Date.now=()=>realNow()+120000;
@@ -88,9 +88,9 @@ test('released and upcoming tests are private exact-card previews and never chan
  const responses=[],callbacks=[],rest={post:async(route,{body})=>{assert.ok(!route.startsWith('/channels/'));callbacks.push(body);},patch:async(route,{body})=>{assert.ok(route.startsWith('/webhooks/'));responses.push(body);}};
  try{
   for(const action of ['test-released','test-upcoming'])await handleRobloxUpdates(rest,interaction(action));
-  assert.equal(requests,2);assert.ok(callbacks.every(c=>c.type===5&&c.data.flags===64));assert.ok(responses.every(r=>r.flags===64));
-  assert.deepEqual(responses[0].embeds,robloxUpdateCard(decodeRobloxVersions(row('Windows',1),'current')).embeds);
-  assert.deepEqual(responses[1].embeds,robloxUpdateCard(decodeRobloxVersions(row('Windows',2),'future')).embeds);
+  assert.equal(requests,2);assert.ok(callbacks.every(c=>c.type===5&&c.data.flags===64));assert.ok(responses.every(r=>r.flags===(32768|64)));
+  assert.deepEqual(responses[0].components,robloxUpdateCard(decodeRobloxVersions(row('Windows',1),'current')).components);
+  assert.deepEqual(responses[1].components,robloxUpdateCard(decodeRobloxVersions(row('Windows',2),'future')).components);
   assert.deepEqual(store.data.robloxUpdates,before);assert.equal(store.data.auditOutbox.length,0);
   store.data.robloxUpdates.platforms=['iOS'];await handleRobloxUpdates(rest,interaction('test-upcoming'));assert.match(responses.at(-1).content,/Select Windows or Mac/);assert.equal(requests,2);
   const ui=JSON.stringify(robloxUpdatesAdmin());assert.match(ui,/Test released/);assert.match(ui,/Test upcoming/);
