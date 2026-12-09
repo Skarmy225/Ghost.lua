@@ -41,3 +41,33 @@ test('a departed member never prevents a later approved member receiving their r
  global.fetch=async(url,init)=>{const b=JSON.parse(init.body);return Response.json(b.action==='poll'?{protocol:1,jobs:[make(user),make(other)]}:b.action==='status'?{protocol:1,ready:true,policy_hash:b.policy_hash}:b.action==='members'?{protocol:1,members:[]}:{protocol:1,events:[]});};
  const rest=restMock(),get=rest.get;rest.get=async route=>{if(route.endsWith('/members/'+user)){const e=new Error('Member gone');e.status=404;throw e;}return get(route);};startVerification(rest);await pollVerification(rest);stopVerification();assert.ok(rest.calls.some(c=>c[0]==='put'&&c[1].includes(other)));
 });
+
+test('member reconciliation omits an empty cursor, follows pages and releases only absent members',async()=>{
+ const {reconcileVerifiedMembers}=await import('../src/verification.js');
+ const members=Array.from({length:100},(_,n)=>({discord_id:String(400000000000000000n+BigInt(n)),role_id:role}));
+ const requests=[],removed=[];let page=0;
+ global.fetch=async(url,init)=>{
+  const b=JSON.parse(init.body);
+  if(b.action==='members'){
+   requests.push(b);
+   // Match the backend contract: an explicitly empty cursor is invalid.
+   if(Object.hasOwn(b,'after')&&!/^\d{17,20}$/.test(b.after))return new Response('',{status:400});
+   return Response.json({protocol:1,members:page++===0?members:[],next_cursor:page===1?members.at(-1).discord_id:null});
+  }
+  if(b.action==='sync-member'){removed.push(b.discord_id);return Response.json({protocol:1});}
+  throw new Error('Unexpected request');
+ };
+ const rest=restMock();rest.get=async route=>{
+  if(route.endsWith('/'+members[0].discord_id))return {roles:[]};
+  if(route.endsWith('/'+members[1].discord_id)){const e=new Error('Member left');e.status=404;throw e;}
+  if(route.endsWith('/'+members[2].discord_id))throw new Error('Temporary Discord failure');
+  return {roles:[role]};
+ };
+ startVerification(rest);
+ try{await reconcileVerifiedMembers(rest);await reconcileVerifiedMembers(rest);await reconcileVerifiedMembers(rest);}finally{stopVerification();}
+ assert.equal(Object.hasOwn(requests[0],'after'),false);
+ assert.equal(requests[1].after,members.at(-1).discord_id);
+ assert.equal(Object.hasOwn(requests[2],'after'),false);
+ assert.deepEqual(removed,[members[0].discord_id,members[1].discord_id]);
+ assert.equal(rest.calls.filter(c=>c[0]==='put').length,0);
+});
