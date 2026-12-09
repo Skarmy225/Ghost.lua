@@ -66,8 +66,8 @@ function relevant(records,state){
  return selected;
 }
 const upcomingRecords=records=>records.filter(r=>r.feed==='future'&&!records.some(live=>live.feed==='current'&&live.platform===r.platform&&live.build===r.build));
-export function robloxUpdateCard(records,{forceUpcoming=false}={}){
- const live=records.filter(r=>r.feed==='current'),upcoming=forceUpcoming?records.filter(r=>r.feed==='future'):upcomingRecords(records);
+export function robloxUpdateCard(records){
+ const live=records.filter(r=>r.feed==='current'),upcoming=upcomingRecords(records);
  const detail=(r,future=false)=>({type:10,content:`### ${r.platform}\n**Release** \`${r.version}\`${future?' · not live yet':''}${r.build.startsWith('version-')?`\n-# \`${r.build}\``:''}\n**Date** ${future?'Spotted':'Released'} <t:${r.timestamp}:R>`});
  const download=r=>({type:2,style:5,label:'Download',url:r.platform==='Windows'?'https://setup.rbxcdn.com/RobloxPlayerInstaller.exe':r.platform==='Mac'?'https://setup.rbxcdn.com/mac/Roblox.dmg':'https://www.roblox.com/download'});
  const divider=()=>({type:14,divider:true,spacing:1});
@@ -190,12 +190,13 @@ export async function handleRobloxUpdates(rest,i){
    const state=settings();
    await validateChannel(rest,state.channel);
    if(Date.now()-(testPostedAt[previewFeed]||0)<10000){notice='Wait a few seconds before posting this test again.';return;}
-   const names=previewFeed==='future'?['current','future']:['current'];
-   const records=names.every(feed=>latest[feed]&&Date.now()-latestAt[feed]<60000)?names.flatMap(feed=>latest[feed]):await manualSnapshot(['current','future']);
-   const selected=records.filter(r=>state.platforms.includes(r.platform)&&(previewFeed==='future'||r.feed==='current'));
+   const names=selectedFeeds(state);
+   const records=names.every(feed=>latest[feed]&&Date.now()-latestAt[feed]<60000)?names.flatMap(feed=>latest[feed]):await manualSnapshot(names);
+   const selected=relevant(records,state);
+   if(previewFeed==='future'&&!state.upcoming){notice='Enable upcoming tracking before testing the upcoming panel.';return;}
    if(!selected.some(r=>r.feed===previewFeed)){notice=previewFeed==='future'?'WEAO does not provide upcoming builds for the selected platforms. Select Windows or Mac to test an upcoming update.':'Current versions are unavailable for the selected platforms.';return;}
    testPostedAt[previewFeed]=Date.now();
-   await rest.post(Routes.channelMessages(state.channel),{body:{...robloxUpdateCard(selected,{forceUpcoming:previewFeed==='future'}),nonce:i.id,enforce_nonce:true}});
+   await rest.post(Routes.channelMessages(state.channel),{body:{...robloxUpdateCard(selected),nonce:i.id,enforce_nonce:true}});
    notice='Panel posted in the updates channel.';
   });}catch(e){if(e.retryAfter)retryAt=Date.now()+e.retryAfter*1000;safeLog('[roblox-preview]',e);notice='Could not confirm the test post. Check the updates channel and bot permissions before trying again.';}
   await rest.patch(Routes.webhookMessage(config.appId,i.token),{body:robloxUpdatesAdmin(notice)});return true;
