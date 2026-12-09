@@ -64,9 +64,17 @@ function relevant(records,state){
  return selected;
 }
 export function robloxUpdateCard(records){
- return {embeds:[{color:records.every(r=>r.feed==='future')?0xf1c40f:0x2ecc71,author:{name:'LITHIUM · ROBLOX UPDATES'},title:records.every(r=>r.feed==='future')?'Upcoming Roblox build':'Roblox updated',
-  description:records.map(r=>`**${r.platform} · ${feedLabels[r.feed]}**\n${r.version===r.build?'':`**${r.version}**\n`}\`${r.build}\`\n<t:${r.timestamp}:f>`).join('\n\n'),
-  footer:{text:'Source: WEAO · Version changes do not confirm Lithium compatibility.'}}],allowed_mentions:{parse:[]}};
+ return {embeds:records.map(r=>({
+  color:r.feed==='future'?0xf1c40f:0x2ecc71,
+  title:r.feed==='future'?'An upcoming Roblox update has been detected!':'A Roblox update has been detected!',
+  description:r.feed==='future'?'A build has appeared on Roblox’s upcoming channel. It may change before release.':'Roblox has just updated! This version is now being used by players.',
+  fields:[
+   ...(r.build.startsWith('version-')?[{name:'Version hash',value:`\`${r.build}\``}]:[]),
+   {name:'Version',value:`\`${r.version}\``},
+   {name:'Platform',value:r.platform},
+  ],
+  footer:{text:'Roblox updates · WEAO'},timestamp:new Date(r.timestamp*1000).toISOString(),
+ })),allowed_mentions:{parse:[]}};
 }
 async function validateChannel(rest,id){
  if(!snowflake(id))throw new Error('Select a channel first.');

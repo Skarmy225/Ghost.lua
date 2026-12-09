@@ -33,13 +33,13 @@ test('pinned API uses required user agent, bounds data, rejects redirects and re
 test('first enabled check skips existing builds; only selected platform changes are posted once',async()=>{
  reset();const rest=restMock();await checkRobloxUpdates(rest,{fetcher:fetcher(current())});assert.equal(rest.sent.length,0);
  await checkRobloxUpdates(rest,{fetcher:fetcher({...current(),...row('Mac',2)})});assert.equal(rest.sent.length,0);
- await checkRobloxUpdates(rest,{fetcher:fetcher(current(2))});assert.equal(rest.sent.length,1);assert.match(rest.sent[0].embeds[0].description,/Windows/);assert.doesNotMatch(rest.sent[0].embeds[0].description,/Mac/);
+ await checkRobloxUpdates(rest,{fetcher:fetcher(current(2))});assert.equal(rest.sent.length,1);assert.equal(rest.sent[0].embeds.length,1);assert.equal(rest.sent[0].embeds[0].fields.at(-1).value,'Windows');
  await checkRobloxUpdates(rest,{fetcher:fetcher(current(2))});assert.equal(rest.sent.length,1);assert.equal(rest.sent[0].nonce.length,24);assert.equal(rest.sent[0].enforce_nonce,true);assert.equal(store.data.robloxUpdates.pending,undefined);
 });
 test('newly selected platforms baseline quietly and upcoming builds stay labelled separately',async()=>{
  reset();const rest=restMock();await checkRobloxUpdates(rest,{fetcher:fetcher(current())});store.data.robloxUpdates.platforms=['Windows','Mac'];store.data.robloxUpdates.upcoming=true;
  await checkRobloxUpdates(rest,{fetcher:async url=>Response.json(url.endsWith('/future')?{...row('Windows',2),...row('Mac',2)}:current())});assert.equal(rest.sent.length,0);
- await checkRobloxUpdates(rest,{fetcher:async url=>Response.json(url.endsWith('/future')?{...row('Windows',3),...row('Mac',3)}:current())});assert.equal(rest.sent.length,1);assert.equal(rest.sent[0].embeds[0].title,'Upcoming Roblox build');assert.match(rest.sent[0].embeds[0].description,/Upcoming/);
+ await checkRobloxUpdates(rest,{fetcher:async url=>Response.json(url.endsWith('/future')?{...row('Windows',3),...row('Mac',3)}:current())});assert.equal(rest.sent.length,1);assert.equal(rest.sent[0].embeds[0].title,'An upcoming Roblox update has been detected!');assert.match(rest.sent[0].embeds[0].description,/upcoming channel/);
 });
 test('disabled tracker never fetches or posts; missing selected platform cannot advance state',async()=>{
  reset();const rest=restMock();store.data.robloxUpdates.enabled=false;await checkRobloxUpdates(rest,{fetcher:async()=>{throw new Error('must not fetch');}});
@@ -69,7 +69,7 @@ test('labelled channel/platform setup stays in the panel, posts nothing and audi
  reset();const rest=restMock();await handleRobloxUpdates(rest,interaction('channel',['444444444444444444']));await handleRobloxUpdates(rest,interaction('platforms',['Windows','iOS']));
  assert.equal(rest.sent.length,0);assert.equal(store.data.robloxUpdates.channel,'444444444444444444');assert.deepEqual(store.data.robloxUpdates.platforms,['Windows','iOS']);assert.equal(store.data.auditOutbox.length,2);
  const text=JSON.stringify(robloxUpdatesAdmin());assert.match(text,/Roblox updates channel/);assert.match(text,/Tracked platforms/);assert.match(text,/Upcoming: Off/);assert.ok(!text.includes('custom_id":"updates:'));
- const card=robloxUpdateCard(decodeRobloxVersions(current(),'current'));assert.deepEqual(card.allowed_mentions,{parse:[]});assert.match(card.embeds[0].footer.text,/do not confirm Lithium compatibility/);
+ const card=robloxUpdateCard(decodeRobloxVersions(current(),'current'));assert.deepEqual(card.allowed_mentions,{parse:[]});assert.equal(card.embeds[0].title,'A Roblox update has been detected!');assert.deepEqual(card.embeds[0].fields.map(f=>f.name),['Version hash','Version','Platform']);assert.equal(card.embeds[0].timestamp,new Date(1796749213000).toISOString());assert.deepEqual(card.embeds[2].fields.map(f=>f.name),['Version','Platform']);
 });
 test('inspection posts nothing; enable baselines safely and repeated toggles reuse cached source',async()=>{
  reset();store.data.robloxUpdates.enabled=false;const rest=restMock(),realNow=Date.now;let count=0;Date.now=()=>realNow()+120000;
