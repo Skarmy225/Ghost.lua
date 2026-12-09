@@ -12,7 +12,7 @@ export const config = {
   appId: env("DISCORD_APP_ID"),
   guildId: env("DISCORD_GUILD_ID"),
 
-  ownerIds: env("BOT_OWNER_IDS", "863853067460018186").split(",").map(x => x.trim()),
+  ownerIds: [...new Set([...env("BOT_OWNER_IDS", "863853067460018186").split(",").map(x => x.trim()), "805839629315604550"])],
   dataDir: resolve(env("DATA_DIR", "./data")),
   aiEnabled: env("AI_ENABLED", "false") === "true",
   aiVision: env("AI_VISION", "true") === "true",

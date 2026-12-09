@@ -102,7 +102,7 @@ if (config.port) {
 
 process.on('unhandledRejection', e => {safeLog('[unhandled]', e); shutdown(1);});
 async function shutdown(code = 0) {
-  if (shuttingDown) return; shuttingDown = true; ready = false; stopVerification();stopPlanSync();stopTranscriptViews();stopKnowledge();clearInterval(retentionTimer); const answers = stopTickets(); const stats = Promise.allSettled([stopStatChannels(),stopGiveaways(),stopPresence(),stopReleaseUpdates(),stopRobloxUpdates(),stopRules(),stopGlobalSetup(),stopAudit()]);
+  if (shuttingDown) return; shuttingDown = true; ready = false; stopVerification();stopTranscriptViews();stopKnowledge();clearInterval(retentionTimer); const answers = stopTickets(); const stats = Promise.allSettled([stopPlanSync(),stopStatChannels(),stopGiveaways(),stopPresence(),stopReleaseUpdates(),stopRobloxUpdates(),stopRules(),stopGlobalSetup(),stopAudit()]);
   // Let in-flight bounded requests finish before releasing the single-writer lease.
   setTimeout(() => process.exit(code), 28000).unref();
   await gateway.destroy().catch(() => {});

@@ -75,11 +75,15 @@ const resetText=r=>r.ok?'Your PC link was reset. Open Lithium on the PC you want
 /** Re-validates saved plan roles live, so a role that later gains staff permissions is never handed out. */
 export async function safePlanRoles(rest,roles=planSettings().roles){
  const [guildRoles,bot]=await Promise.all([rest.get(Routes.guildRoles(config.guildId)),rest.get(Routes.guildMember(config.guildId,config.appId))]);
- const out={};for(const p of PLANS){out[p]='';if(roles[p])try{validateVerifiedRole(guildRoles,bot,roles[p],config.guildId);out[p]=roles[p];}catch{}}
+ const out={};for(const p of PLANS){out[p]='';if(roles[p]&&!PLANS.some(other=>other!==p&&roles[other]===roles[p]))try{validateVerifiedRole(guildRoles,bot,roles[p],config.guildId);out[p]=roles[p];}catch{}}
  return out;
+}
+function requireSyncRoles(roles){
+ if(!PLANS.every(p=>roles[p]))throw Object.assign(new Error('Incomplete plan roles'),{safeMessage:'Choose three distinct valid plan roles before running role sync.'});
 }
 /** Gives exactly the role for `plan` and removes the other plan roles. */
 export async function giveRole(rest,discordId,plan,roles){
+ roles=await safePlanRoles(rest,roles);
  const roleId=roles?.[plan];if(!roleId)return 'not_configured';
  let member;try{member=await rest.get(Routes.guildMember(config.guildId,discordId));}catch(e){if(e.status===404)return 'not_in_server';throw e;}
  for(const [other,id]of Object.entries(roles))if(other!==plan&&id&&member.roles?.includes(id))await rest.delete(Routes.guildMemberRole(config.guildId,discordId,id),{reason:'Lithium plan changed'});
@@ -101,10 +105,11 @@ async function dm(rest,user,title,body,button){
 export async function runPlanSync(rest,{request=supportRequest,now=Date.now()}={}){
  const counts={reminded:0,removed:0,granted:0,notInServer:0,unlinked:0,restored:0,stripped:0,failed:0,membersScan:'ok'};
  const roles=await safePlanRoles(rest);
- if(!PLANS.some(p=>roles[p]))throw Object.assign(new Error('No plan roles configured'),{safeMessage:'Choose at least one valid plan role first.'});
+ requireSyncRoles(roles);
  const nowIso=encodeURIComponent(new Date(now).toISOString()),soonIso=encodeURIComponent(new Date(now+REMIND_DAYS*86400000).toISOString());
  const active=`or=(expires_at.is.null,expires_at.gt.${nowIso})`;
- const list=async path=>{const rows=await request(path);if(!Array.isArray(rows))throw new Error('Invalid sync data');return rows.filter(r=>(!('user_id'in r)||UUID.test(r.user_id))&&(!('discord_id'in r)||snowflake(r.discord_id)));};
+ const list=async path=>{const rows=await request(path);if(!Array.isArray(rows)||rows.some(r=>!r||typeof r!=='object'||('user_id'in r&&!UUID.test(r.user_id))||('discord_id'in r&&!snowflake(r.discord_id))||('plan'in r&&!['free',...PLANS].includes(r.plan))))throw new Error('Invalid sync data');return rows;};
+ const stillActive=async id=>{const rows=await list(`entitlements?select=plan&discord_id=eq.${id}&plan=neq.free&or=(expires_at.is.null,expires_at.gt.${encodeURIComponent(new Date().toISOString())})&limit=1`);return rows[0]?.plan??null;};
  const patch=(path,body)=>request(path,{method:'PATCH',body:JSON.stringify(body),headers:{Prefer:'return=minimal'}});
  const renew={label:'Renew',url:`${site()}/#pricing`};
 
@@ -117,6 +122,7 @@ export async function runPlanSync(rest,{request=supportRequest,now=Date.now()}={
  // 2) Expired: remove roles, delete the plan row, tell them once.
  for(const e of await list(`entitlements?select=user_id,discord_id,plan&expires_at=lte.${nowIso}&limit=200`)){
   if(e.plan==='free'){await request(`entitlements?user_id=eq.${e.user_id}&expires_at=lte.${nowIso}`,{method:'DELETE',headers:{Prefer:'return=minimal'}});counts.removed++;continue;}
+  if(await stillActive(e.discord_id))continue;
   if(!await removePlanRoles(rest,e.discord_id,roles)){counts.failed++;continue;}
   const deleted=await request(`entitlements?user_id=eq.${e.user_id}&expires_at=lte.${nowIso}&select=user_id`,{method:'DELETE',headers:{Prefer:'return=representation'}});
   if(Array.isArray(deleted)&&deleted.length)await dm(rest,e.discord_id,`Your ${PLAN_NAMES[e.plan]??''} plan has ended`,'Your plan role was removed. You can renew anytime and it comes straight back.',renew);
@@ -124,19 +130,17 @@ export async function runPlanSync(rest,{request=supportRequest,now=Date.now()}={
  }
  // 3) Active but role not given yet.
  for(const p of await list(`entitlements?select=user_id,discord_id,plan&role_synced=eq.false&plan=neq.free&${active}&limit=200`)){
+  if(await stillActive(p.discord_id)!==p.plan)continue;
   try{const r=await giveRole(rest,p.discord_id,p.plan,roles);if(r==='added'){await patch(`entitlements?user_id=eq.${p.user_id}`,{role_synced:true});counts.granted++;}else if(r==='not_in_server')counts.notInServer++;}catch(e){safeLog('[plan-sync-grant]',e);counts.failed++;}
  }
- // Active plans by Discord ID.
- const activePlan=new Map();
- for(let page=0;page<10;page++){const rows=await list(`entitlements?select=discord_id,plan&plan=neq.free&${active}&order=user_id&limit=1000&offset=${page*1000}`);for(const r of rows)activePlan.set(r.discord_id,r.plan);if(rows.length<1000)break;}
- const stillActive=async id=>{const rows=await list(`entitlements?select=plan&discord_id=eq.${id}&plan=neq.free&or=(expires_at.is.null,expires_at.gt.${encodeURIComponent(new Date().toISOString())})&limit=1`);return rows[0]?.plan??null;};
  // 4) Plans removed by an admin or by deletion: take the role away unless a new plan exists.
  for(const q of await list('role_removals?select=discord_id&limit=200')){
-  const plan=activePlan.get(q.discord_id)??await stillActive(q.discord_id);
+  const plan=await stillActive(q.discord_id);
   if(plan||await removePlanRoles(rest,q.discord_id,roles)){await request(`role_removals?discord_id=eq.${q.discord_id}`,{method:'DELETE',headers:{Prefer:'return=minimal'}});if(!plan)counts.unlinked++;}else counts.failed++;
  }
  // 5) Active plan whose role was removed in Discord: give it back (oldest-checked first).
  for(const c of await list(`entitlements?select=user_id,discord_id,plan,role_synced&plan=neq.free&${active}&order=role_checked_at.asc.nullsfirst&limit=200`)){
+  if(await stillActive(c.discord_id)!==c.plan)continue;
   const roleId=roles[c.plan],update={role_checked_at:new Date(now).toISOString()};
   if(roleId){try{const member=await rest.get(Routes.guildMember(config.guildId,c.discord_id));if(!member.roles?.includes(roleId)){if(await giveRole(rest,c.discord_id,c.plan,roles)==='added'){counts.restored++;update.role_synced=true;}}else if(c.role_synced===false)update.role_synced=true;}catch(e){if(e.status!==404){safeLog('[plan-sync-restore]',e);counts.failed++;}}}
   await patch(`entitlements?user_id=eq.${c.user_id}`,update);
@@ -148,7 +152,7 @@ export async function runPlanSync(rest,{request=supportRequest,now=Date.now()}={
   for(const m of members){
    const id=m.user?.id;if(!id||m.user?.bot)continue;
    const held=(m.roles||[]).filter(r=>planRoleIds.has(r));if(!held.length)continue;
-   const plan=activePlan.get(id)??await stillActive(id),shouldHave=plan?roles[plan]:'';
+   const plan=await stillActive(id),shouldHave=plan?roles[plan]:'';
    try{if(!shouldHave){if(await removePlanRoles(rest,id,roles,m))counts.stripped++;}else if(held.some(r=>r!==shouldHave)){if(await giveRole(rest,id,plan,roles)==='added')counts.stripped++;}}catch(e){safeLog('[plan-sync-strip]',e);counts.failed++;}
    if(counts.stripped>=50)break scan;
   }
@@ -157,14 +161,26 @@ export async function runPlanSync(rest,{request=supportRequest,now=Date.now()}={
  return counts;
 }
 
-let timer,running=false,restRef;
-async function scheduledSync(){
- if(running||!planSettings().syncEnabled||!supportBackendEnabled())return;running=true;
- try{const counts=await runPlanSync(restRef);await saveLastSync(counts);}catch(e){safeLog('[plan-sync]',e);await saveLastSync(null,e.safeMessage||'Last run failed; check plan roles and the backend.').catch(()=>{});}finally{running=false;}
+let timer,startupTimer,running=false,restRef,currentSync=Promise.resolve();
+async function executeSync(rest){
+ if(running)throw Object.assign(new Error('Busy'),{safeMessage:'A sync is already running. Try again in a minute.'});
+ running=true;
+ currentSync=(async()=>{try{const counts=await runPlanSync(rest);await saveLastSync(counts);return counts;}finally{running=false;}})();
+ return currentSync;
 }
-async function saveLastSync(counts,error=''){store.data.accountPlans={...(store.data.accountPlans||{}),lastSync:{at:new Date().toISOString(),...(counts?{counts}:{error})}};await store.save();}
-export function startPlanSync(rest){restRef=rest;if(timer)return;timer=setInterval(()=>void scheduledSync(),SYNC_EVERY_MS);timer.unref();setTimeout(()=>void scheduledSync(),60000).unref();}
-export function stopPlanSync(){clearInterval(timer);timer=undefined;}
+async function scheduledSync(){
+ if(running||!planSettings().syncEnabled||!supportBackendEnabled())return;
+ try{await executeSync(restRef);}catch(e){safeLog('[plan-sync]',e);await saveLastSync(null,e.safeMessage||'Last run failed; check plan roles and the backend.').catch(()=>{});}
+}
+function saveLastSync(counts,error=''){
+ const work=changes.then(async()=>{
+  const old=structuredClone(store.data.accountPlans||{});
+  store.data.accountPlans={...old,lastSync:{at:new Date().toISOString(),...(counts?{counts}:{error})}};
+  try{await store.save();}catch(e){store.data.accountPlans=old;throw e;}
+ });changes=work.catch(()=>{});return work;
+}
+export function startPlanSync(rest){restRef=rest;if(timer)return;timer=setInterval(()=>void scheduledSync(),SYNC_EVERY_MS);timer.unref();startupTimer=setTimeout(()=>void scheduledSync(),60000);startupTimer.unref();}
+export function stopPlanSync(){clearInterval(timer);clearTimeout(startupTimer);timer=undefined;return currentSync.catch(()=>{});}
 
 // ---------------------------------------------------------------------------
 // Admin page: /admin > Functions > Accounts & plans
@@ -207,12 +223,12 @@ async function adminAction(rest,i,action,arg){
    await saveSettings(actor,{roles:{[arg]:value}},'account.plan_role_changed');notice=`${PLAN_NAMES[arg]} role ${value?'saved':'cleared'}.`;
   }else if(action==='sync-toggle'){
    const on=!planSettings().syncEnabled;
-   if(on){if(!supportBackendEnabled())throw Object.assign(new Error('Backend'),{safeMessage:'Connect the backend credential first.'});const roles=await safePlanRoles(rest);if(!PLANS.some(p=>roles[p]))throw Object.assign(new Error('Roles'),{safeMessage:'Choose at least one valid plan role first.'});}
+   if(on){if(!supportBackendEnabled())throw Object.assign(new Error('Backend'),{safeMessage:'Connect the backend credential first.'});requireSyncRoles(await safePlanRoles(rest));}
    await saveSettings(actor,{syncEnabled:on},'account.role_sync_toggled');notice=`Role sync turned ${on?'on':'off'}.`;
   }else if(action==='sync-now'){
    if(!supportBackendEnabled())throw Object.assign(new Error('Backend'),{safeMessage:'Connect the backend credential first.'});
    if(running)throw Object.assign(new Error('Busy'),{safeMessage:'A sync is already running. Try again in a minute.'});
-   running=true;try{const counts=await runPlanSync(rest);await saveLastSync(counts);notice='Sync finished.';}finally{running=false;}
+   await executeSync(rest);notice='Sync finished.';
   }else notice='This control has been replaced. Open /admin again.';
  }catch(e){safeLog('[account-admin]',e);notice=e.safeMessage?`Not changed. ${e.safeMessage}`:'Not changed. Check the role and the backend.';}
  await rest.patch(Routes.webhookMessage(config.appId,i.token),{body:accountAdmin(notice)});

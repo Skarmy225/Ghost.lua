@@ -78,12 +78,12 @@ Official references checked on 2026-12-01: [DeepSeek vision](https://api-docs.de
 
 ## Accounts & plans (merged from Lithium-Auth)
 
-The old Lithium-Auth bot (the `discord-interactions` and `sync-roles` Supabase functions) now runs inside this bot.
+The account panel and plan-role sync from Lithium-Auth are integrated here. The old Supabase functions remain in place until the migration is verified.
 
 - `/panel type: Account` posts the account panel: **Link** (Discord sign-in on the website), **Purchase** (website pricing), **Redeem** (key pop-up), **Reset** (PC/HWID reset with a confirmation button), **Stats** (plan, end date, role, PC status). Every action uses the Discord member who clicked; nothing typed can point at another account. Redeem is limited to 5 attempts per member per 10 minutes.
 - `/admin` > Functions > **Accounts & plans**: pick the Starter, Pro and Lifetime roles (must be normal roles below Lithium with no staff permissions, re-checked before every grant), turn **Role sync** on/off, or **Run sync now**.
-- Role sync runs every 10 minutes when on and does the same six steps as the old `sync-roles` cron: ending-soon reminder DM, remove ended plans, give pending roles, clear queued removals, restore removed roles, strip plan roles from people without a plan (this last step needs **Server Members Intent** in the Developer Portal; without it the step is skipped).
-- Needs `SUPABASE_SERVICE_ROLE_KEY` (already used by support). Optional `DISCORD_ROLE_STARTER`, `DISCORD_ROLE_PRO`, `DISCORD_ROLE_LIFETIME` pre-fill the roles; choices made in `/admin` win.
+- Role sync requires all three distinct, safe plan roles and starts off. It rechecks current plans before role changes and stops on backend errors. Role sync runs every 10 minutes when on and does the same six steps as the old `sync-roles` cron: ending-soon reminder DM, remove ended plans, give pending roles, clear queued removals, restore removed roles, strip plan roles from people without a plan (this last step needs **Server Members Intent** in the Developer Portal; without it the step is skipped).
+- Needs `SUPABASE_SERVICE_ROLE_KEY` (already used by support). Co-owner `805839629315604550` is authorized alongside the existing `BOT_OWNER_IDS` in `src/config.js`. Optional `DISCORD_ROLE_STARTER`, `DISCORD_ROLE_PRO`, `DISCORD_ROLE_LIFETIME` pre-fill the roles; choices made in `/admin` win.
 - When switching over: turn on Role sync here, then disable the Supabase `sync-roles` cron and remove the Interactions Endpoint URL / old app so the two systems don't both act. The website's `redeem-key` and `komerza-delivery` functions still grant roles with the `DISCORD_BOT_TOKEN` Supabase secret, so that secret must belong to this bot (and this bot's role must sit above the plan roles).
 
 ## Ticket access

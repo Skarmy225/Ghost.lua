@@ -80,6 +80,7 @@ export function ticketAccessDenied(member,now=Date.now()){
   const a=ticketAccess();
   if(a.minAge&&now-Number((BigInt(id)>>22n)+1420070400000n)<TICKET_MIN_AGE_DAYS*86400000)return notice('Account too new',`Discord accounts must be at least ${TICKET_MIN_AGE_DAYS} days old to open a ticket. Please ask for help in the server instead.`);
   const role=store.data.globalSetup?.verifiedRole;
+  if(a.verifiedOnly&&!role)return notice('Support unavailable','The verification role needs to be configured. Please contact staff.');
   if(a.verifiedOnly&&role&&!member.roles?.includes(role))return notice('Verify first','Verify your account in the server, then open a ticket.');
   return null;
 }
