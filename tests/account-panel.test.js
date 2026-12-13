@@ -129,6 +129,17 @@ test('configured co-owner gets the owner controls while other members stay block
  await acc.handleAccount(rest,i);assert.match(said(rest),/Starter role saved/);
 });
 
+test('all authorized owners can open the full admin panel while outsiders stay blocked',async()=>{
+ const {handleAdmin}=await import('../src/admin.js');
+ for(const user of [owner,'805839629315604550','1431694210133786776',other]){
+  const callbacks=[];
+  await handleAdmin({post:async(_route,{body})=>callbacks.push(body)},{...click('admin:page:functions',user)});
+  assert.equal(callbacks.length,1);
+  assert.equal(callbacks[0].type,user===other?4:7);
+  if(user!==other)assert.match(JSON.stringify(callbacks[0].data),/Accounts & plans/);
+ }
+});
+
 test('sync refuses partial or duplicate role configuration without touching members or the backend',async()=>{
  const original=structuredClone(store.data.accountPlans);
  try{
