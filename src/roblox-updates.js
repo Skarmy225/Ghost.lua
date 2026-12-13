@@ -1,4 +1,5 @@
 import {createHash,randomBytes} from 'node:crypto';
+import {readFileSync} from 'node:fs';
 import {Routes} from '@discordjs/core';
 import {config} from './config.js';
 import {store,isOwner} from './settings.js';
@@ -12,6 +13,7 @@ const platforms=['Windows','Mac','Android','iOS'],feeds=['current','future','pas
 const feedLabels={current:'Live',future:'Upcoming',past:'Previous'};
 let timer,queue=Promise.resolve(),latest={},latestAt={},lastCheck=0,lastAttempt=0,retryAt=0,lastError='',stopped=true;
 const testPostedAt={};
+const bannerName='roblox-update-owner.png',bannerData=readFileSync(new URL('../assets/roblox-update-owner.png',import.meta.url));
 const next=fn=>{const job=queue.then(fn);queue=job.catch(()=>{});return job;};
 const settings=()=>({enabled:false,channel:'',platforms:['Windows'],upcoming:true,pingEveryone:true,upcomingRole:'',seen:[],baselines:[],...store.data.robloxUpdates,...(!store.data.robloxUpdates?.panelMode?{upcoming:true,pingEveryone:true}:{})});
 const scope=r=>`${r.feed}:${r.platform}`;
@@ -72,15 +74,16 @@ export function robloxUpdateCard(records){
  const download=r=>({type:2,style:5,label:'Download',url:r.platform==='Windows'?'https://setup.rbxcdn.com/RobloxPlayerInstaller.exe':r.platform==='Mac'?'https://setup.rbxcdn.com/mac/Roblox.dmg':'https://www.roblox.com/download'});
  const divider=()=>({type:14,divider:true,spacing:1});
  const currentCard={type:17,accent_color:0x2ecc71,components:[
-  {type:10,content:'## 🟢 Roblox updated\nA new version is live for players. Download the latest Roblox client below.'},divider(),
+  {type:12,items:[{media:{url:`attachment://${bannerName}`},description:'Roblox updated. A new version is live for players. Download the latest Roblox client below.'}]},divider(),
   ...live.flatMap((r,n)=>[...(n?[divider()]:[]),{type:9,components:[detail(r)],accessory:download(r)}]),
  ]};
  const upcomingCard={type:17,accent_color:0xf1c40f,components:[
   {type:10,content:'## 🟡 Upcoming Roblox update\nA new build is on the upcoming channel. It can still change before release.'},divider(),
   ...upcoming.flatMap((r,n)=>[...(n?[divider()]:[]),detail(r,true)]),
  ]};
- return {flags:32768,content:'',embeds:[],components:[currentCard,...(upcoming.length?[upcomingCard]:[])],allowed_mentions:{parse:[]}};
+ return {flags:32768,content:'',embeds:[],attachments:[{id:0,filename:bannerName}],components:[currentCard,...(upcoming.length?[upcomingCard]:[])],allowed_mentions:{parse:[]}};
 }
+export function robloxUpdateMessage(records){return {body:robloxUpdateCard(records),files:[{name:bannerName,data:bannerData,contentType:'image/png'}]};}
 
 async function validateChannel(rest,id,ping=false){
  if(!snowflake(id))throw new Error('Select a channel first.');
@@ -125,19 +128,19 @@ export async function checkRobloxUpdates(rest,{fetcher=fetch,records:supplied}={
  if(JSON.stringify(state.baselines)!==oldBaselines)await save(state);
  const changed=[...records.filter(r=>r.feed==='current'),...upcomingRecords(records)].filter(r=>!state.seen.includes(identity(r)));
  await validateChannel(rest,state.channel);
- const body=robloxUpdateCard(records),hash=createHash('sha256').update(JSON.stringify(body)).digest('hex');
+ const payload=robloxUpdateMessage(records),body=payload.body,hash=createHash('sha256').update(JSON.stringify(body)).digest('hex');
  if(migrating&&!state.panel&&state.lastPosted?.channel===state.channel&&snowflake(state.lastPosted.message))state.panel={channel:state.channel,message:state.lastPosted.message,hash:''};
  if(state.panel){
   try{
    const message=await rest.get(Routes.channelMessage(state.panel.channel,state.panel.message));
    if(message.author?.id!==config.appId)throw new Error('Saved panel is not owned by Lithium.');
    if(state.panel.channel!==state.channel)throw new Error('Panel destination changed; move the panel using setup.');
-   if(state.panel.hash!==hash){await rest.patch(Routes.channelMessage(state.channel,state.panel.message),{body});state.panel.hash=hash;await save(state);}
+   if(state.panel.hash!==hash){await rest.patch(Routes.channelMessage(state.channel,state.panel.message),payload);state.panel.hash=hash;await save(state);}
   }catch(e){if(e.status!==404)throw e;delete state.panel;await save(state);}
  }
  if(!state.panel){
   const nonce='rp'+randomBytes(11).toString('hex');state.pending={kind:'panel',channel:state.channel,nonce,hash};await save(state);
-  const message=await rest.post(Routes.channelMessages(state.channel),{body:{...body,nonce,enforce_nonce:true}});
+  const message=await rest.post(Routes.channelMessages(state.channel),{body:{...body,nonce,enforce_nonce:true},files:payload.files});
   delivered(state,state.pending,message.id);await save(state);
  }
  if(state.retiredPanel){
@@ -196,7 +199,8 @@ export async function handleRobloxUpdates(rest,i){
    if(previewFeed==='future'&&!state.upcoming){notice='Enable upcoming tracking before testing the upcoming panel.';return;}
    if(!selected.some(r=>r.feed===previewFeed)){notice=previewFeed==='future'?'WEAO does not provide upcoming builds for the selected platforms. Select Windows or Mac to test an upcoming update.':'Current versions are unavailable for the selected platforms.';return;}
    testPostedAt[previewFeed]=Date.now();
-   await rest.post(Routes.channelMessages(state.channel),{body:{...robloxUpdateCard(selected),nonce:i.id,enforce_nonce:true}});
+   const payload=robloxUpdateMessage(selected);
+   await rest.post(Routes.channelMessages(state.channel),{...payload,body:{...payload.body,nonce:i.id,enforce_nonce:true}});
    notice='Panel posted in the updates channel.';
   });}catch(e){if(e.retryAfter)retryAt=Date.now()+e.retryAfter*1000;safeLog('[roblox-preview]',e);notice='Could not confirm the test post. Check the updates channel and bot permissions before trying again.';}
   await rest.patch(Routes.webhookMessage(config.appId,i.token),{body:robloxUpdatesAdmin(notice)});return true;

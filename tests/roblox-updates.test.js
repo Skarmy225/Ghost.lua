@@ -1,9 +1,9 @@
 import test,{after} from 'node:test';
 import assert from 'node:assert/strict';
-import {randomBytes} from 'node:crypto';
+import {randomBytes,createHash} from 'node:crypto';
 Object.assign(process.env,{DISCORD_TOKEN:'fake',DISCORD_APP_ID:'1547954845154148393',DISCORD_GUILD_ID:'1522242278624727041',CONFIG_MASTER_KEY:randomBytes(32).toString('base64')});
 const {store}=await import('../src/settings.js'),{config}=await import('../src/config.js');
-const {decodeRobloxVersions,fetchRobloxVersions,robloxUpdateCard,checkRobloxUpdates,handleRobloxUpdates,robloxUpdatesAdmin,startRobloxUpdates,stopRobloxUpdates}=await import('../src/roblox-updates.js');
+const {decodeRobloxVersions,fetchRobloxVersions,robloxUpdateCard,robloxUpdateMessage,checkRobloxUpdates,handleRobloxUpdates,robloxUpdatesAdmin,startRobloxUpdates,stopRobloxUpdates}=await import('../src/roblox-updates.js');
 const saveOriginal=store.save,fetchOriginal=global.fetch;
 after(async()=>{await stopRobloxUpdates();store.save=saveOriginal;global.fetch=fetchOriginal;});
 const build=n=>'version-'+String(n).padStart(16,'a');
@@ -81,7 +81,7 @@ test('labelled channel/platform setup stays in the panel, posts nothing and audi
  reset();const rest=restMock();await handleRobloxUpdates(rest,interaction('channel',['444444444444444444']));await handleRobloxUpdates(rest,interaction('platforms',['Windows','iOS']));
  assert.equal(rest.sent.length,0);assert.equal(store.data.robloxUpdates.channel,'444444444444444444');assert.deepEqual(store.data.robloxUpdates.platforms,['Windows','iOS']);assert.equal(store.data.auditOutbox.length,2);
  const text=JSON.stringify(robloxUpdatesAdmin());assert.match(text,/Roblox updates channel/);assert.match(text,/Tracked platforms/);assert.match(text,/Upcoming: Off/);assert.ok(!text.includes('custom_id":"updates:'));
- const card=robloxUpdateCard(decodeRobloxVersions(current(),'current'));assert.deepEqual(card.allowed_mentions,{parse:[]});assert.equal(card.flags,32768);assert.equal(card.components.length,1);assert.match(card.components[0].components[0].content,/Roblox updated/);assert.equal(card.components[0].accent_color,0x2ecc71);assert.match(JSON.stringify(card),/<t:1796749213:R>/);assert.equal(card.components[0].components[2].accessory.label,'Download');assert.match(JSON.stringify(card),/https:\/\/setup.rbxcdn.com\/RobloxPlayerInstaller.exe/);assert.doesNotMatch(JSON.stringify(card),/WEAO|LITHIUM|compatibility|timestamp|footer/);assert.match(text,/Upcoming alert role/);
+ const card=robloxUpdateCard(decodeRobloxVersions(current(),'current'));assert.deepEqual(card.allowed_mentions,{parse:[]});assert.equal(card.flags,32768);assert.equal(card.components.length,1);assert.equal(card.components[0].components[0].type,12);assert.match(card.components[0].components[0].items[0].description,/Roblox updated/);assert.equal(card.components[0].accent_color,0x2ecc71);assert.match(JSON.stringify(card),/<t:1796749213:R>/);assert.equal(card.components[0].components[2].accessory.label,'Download');assert.match(JSON.stringify(card),/https:\/\/setup.rbxcdn.com\/RobloxPlayerInstaller.exe/);assert.doesNotMatch(JSON.stringify(card),/WEAO|LITHIUM|compatibility|timestamp|footer/);assert.match(text,/Upcoming alert role/);
 });
 test('inspection posts nothing; enable baselines safely and repeated toggles reuse cached source',async()=>{
  reset();store.data.robloxUpdates.enabled=false;const rest=restMock(),realNow=Date.now;let count=0;Date.now=()=>realNow()+120000;
@@ -173,4 +173,17 @@ test('test buttons never invent an upcoming section when future matches the rele
   const rest=restMock();for(const action of ['test-released','test-upcoming'])await handleRobloxUpdates(rest,interaction(action));
   assert.equal(rest.sent.length,2);assert.equal(rest.sent[0].components.length,1);assert.deepEqual(rest.sent[0].components,rest.sent[1].components);
  }finally{Date.now=realNow;global.fetch=fetchOriginal;}
+});
+
+
+test('original owner artwork is an unchanged banner and all live data stays in native text underneath',()=>{
+ const records=decodeRobloxVersions(row(),'current'),payload=robloxUpdateMessage(records);
+ assert.equal(payload.files.length,1);assert.equal(payload.files[0].data.readUInt32BE(16),2172);assert.equal(payload.files[0].data.readUInt32BE(20),724);
+ assert.equal(createHash('sha256').update(payload.files[0].data).digest('hex'),'9774e82fb3b69b191e610291f0bb46b7df069b39beee0fc2aaf63e7796c0fe8f');
+ const components=payload.body.components[0].components;
+ assert.equal(components[0].items[0].media.url,'attachment://'+payload.files[0].name);
+ assert.equal(payload.body.attachments[0].filename,payload.files[0].name);
+ assert.equal(components[2].type,9);assert.equal(components[2].components[0].type,10);
+ assert.match(components[2].components[0].content,/Release.*0\.750/);assert.match(components[2].components[0].content,/Date.*<t:/);assert.equal(components[2].accessory.label,'Download');
+ const changed=robloxUpdateMessage(decodeRobloxVersions(row('Windows',2),'current'));assert.equal(changed.files[0].data,payload.files[0].data);assert.notDeepEqual(changed.body.components,payload.body.components);
 });
