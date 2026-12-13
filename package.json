@@ -18,7 +18,6 @@
     "@discordjs/core": "^2.7.0",
     "@discordjs/rest": "^2.6.3",
     "@discordjs/ws": "^2.0.4",
-    "@resvg/resvg-js": "2.6.2",
     "tesseract.js": "^7.0.0"
   }
 }
