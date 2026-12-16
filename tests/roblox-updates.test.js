@@ -69,7 +69,7 @@ test('uncertain panel creation pauses rather than duplicating; a confirmed nonce
 test('successful send followed by failed save retains durable pending intent for restart recovery',async()=>{
  reset();const rest=restMock();await checkRobloxUpdates(rest,{fetcher:fetcher(current())});let saves=0;store.save=async()=>{if(++saves===3)throw new Error('storage after notification');};
  await assert.rejects(checkRobloxUpdates(rest,{fetcher:fetcher(current(2))}));assert.equal(rest.sent.length,2);assert.equal(store.data.robloxUpdates.pending.kind,'notification');
- store.save=async()=>{};await checkRobloxUpdates(rest,{fetcher:fetcher(current(2))});assert.equal(rest.sent.length,2);assert.equal(store.data.robloxUpdates.pending,undefined);
+ store.save=async()=>{};await checkRobloxUpdates(rest,{fetcher:fetcher(current(2))});assert.equal(rest.sent.length,2);assert.equal(rest.deleted.length,1);assert.equal(store.data.robloxUpdates.pending,undefined);
 });
 test('controls reject non-owners, cross-server interactions, foreign channels and invalid platform input',async()=>{
  reset();const rest=restMock();const original=structuredClone(store.data.robloxUpdates);
@@ -122,6 +122,29 @@ test('simultaneous live and upcoming changes send separate correctly scoped noti
  await checkRobloxUpdates(rest,{fetcher:async url=>Response.json(url.endsWith('/future')?row('Windows',3):current(2))});
  assert.equal(rest.sent.length,3);assert.match(rest.sent[1].content,/@everyone/);assert.ok(!rest.sent[1].content.includes('<@&'));assert.ok(!rest.sent[2].content.includes('@everyone'));assert.deepEqual(rest.sent[2].allowed_mentions.roles,[alertRole]);
  await checkRobloxUpdates(rest,{fetcher:async url=>Response.json(url.endsWith('/future')?row('Windows',3):current(2))});assert.equal(rest.sent.length,3);
+ assert.deepEqual(rest.deleted,['500000000000000001','500000000000000002']);
+ assert.deepEqual([...rest.messages.keys()],[store.data.robloxUpdates.panel.message]);
+});
+test('failed cleanup retries both confirmed alerts after restart without re-pinging',async()=>{
+ reset();store.data.robloxUpdates.upcoming=true;const rest=restMock();await checkRobloxUpdates(rest,{fetcher:fetcher(current())});
+ const remove=rest.delete,changed=async url=>Response.json(url.endsWith('/future')?row('Windows',3):current(2));
+ rest.delete=async()=>{throw new Error('offline');};
+ await checkRobloxUpdates(rest,{fetcher:changed});
+ store.data.robloxUpdates=structuredClone(store.data.robloxUpdates);
+ assert.equal(store.data.robloxUpdates.alertCleanup.length,2);
+ rest.delete=remove;await checkRobloxUpdates(rest,{fetcher:changed});
+ assert.equal(rest.sent.length,3);assert.equal(rest.deleted.length,2);assert.deepEqual(store.data.robloxUpdates.alertCleanup,[]);
+});
+test('legacy cleanup requires the exact bot alert and preserves unrelated messages',async()=>{
+ reset();const rest=restMock(),opts={fetcher:fetcher(current())};await checkRobloxUpdates(rest,opts);
+ const {channel,panel}=store.data.robloxUpdates,message='600000000000000000';
+ const content=`@everyone\n🟢 **Roblox updated** · Windows\nhttps://discord.com/channels/${config.guildId}/${channel}/${panel.message}`;
+ for(const [id,text] of [[alertRole,content],[config.appId,'announcement'],[config.appId,content]]){
+  rest.messages.set(message,{id:message,author:{id},content:text});store.data.robloxUpdates.lastPosted={channel,message};
+  await checkRobloxUpdates(rest,opts);
+  assert.equal(rest.messages.has(message),id!==config.appId||text!==content);
+ }
+ assert.deepEqual(rest.deleted,[message]);assert.equal(rest.sent.length,1);
 });
 test('deleted panels are recreated once without pinging for unchanged builds or editing another author',async()=>{
  reset();const rest=restMock();await checkRobloxUpdates(rest,{fetcher:fetcher(current())});const old=store.data.robloxUpdates.panel.message;rest.messages.delete(old);

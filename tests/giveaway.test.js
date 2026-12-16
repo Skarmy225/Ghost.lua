@@ -78,3 +78,28 @@ test('failed ping deletion is retried without sending another ping',async()=>{co
 test('uncertain prior ping is cleaned up without reposting or deleting anyone else message',async()=>{const {startGiveaways,stopGiveaways,tickGiveaways}=await import('../src/giveaway.js');const g={...record(),pings:{start:{sending:true},end:{}}},content=`@everyone\nhttps://discord.com/channels/${config.guildId}/${channel}/public`;store.data.giveaways={[id]:g};calls=[];const local={...rest,get:async route=>route===`/channels/${channel}/messages`?[{id:'old-ping',author:{id:config.appId},content},{id:'other-message',author:{id:member},content}]:rest.get(route)};startGiveaways(local);try{await tickGiveaways(local);assert.ok(g.pings.start.done);assert.ok(calls.some(c=>c.deleted&&c.route.endsWith('/old-ping')));assert.ok(!calls.some(c=>c.deleted&&c.route.endsWith('/other-message')));assert.ok(!calls.some(c=>c.body?.nonce));}finally{await stopGiveaways();}});
 
 test('historical results and upcoming previews never cause surprise everyone or winner pings',async()=>{const {startGiveaways,stopGiveaways,tickGiveaways}=await import('../src/giveaway.js');const past={...record(),status:'ended',winners:[]},upcoming={...record(),id:'upcoming',status:'scheduled',publishAt:Date.now()+60000,duration:300000};store.data.giveaways={past,upcoming};calls=[];startGiveaways(rest);try{await tickGiveaways(rest);assert.ok(!calls.some(c=>/^g[se]-/.test(c.body?.nonce||'')));assert.equal(past.pings,undefined);}finally{await stopGiveaways();}});
+
+test('deleted giveaway panel stops retries without losing the draw or winner DM',async()=>{
+ const {startGiveaways,stopGiveaways,tickGiveaways}=await import('../src/giveaway.js');
+ const g={...record(),dirty:true,entries:[member],ends:Date.now()-1};
+ store.data.giveaways={[id]:g};let edits=0,issued=0;
+ const local={...rest,patch:async route=>{if(route.endsWith('/messages/public')){edits++;throw Object.assign(Error(),{status:404,code:10008});}},
+  get:async route=>route.endsWith('/messages')?[]:rest.get(route)};
+ startGiveaways(local);
+ try{
+  for(let n=0;n<2;n++)await tickGiveaways(local,{issuePrize:async()=>{issued++;return 'LITH-ABCDE-FGHJK-LMNPQ-RSTUV';}});
+  assert.equal(g.status,'ended');assert.equal(g.message,undefined);assert.equal(edits,1);
+  assert.equal(g.winners[0].user,member);assert.ok(g.winners[0].dmMessage);assert.equal(issued,1);
+ }finally{await stopGiveaways();}
+});
+test('deleted upcoming panel returns to draft without posting another message',async()=>{
+ const {startGiveaways,stopGiveaways,tickGiveaways}=await import('../src/giveaway.js');
+ const g={...record(),status:'scheduled',publishAt:Date.now()-1,duration:300000};
+ store.data.giveaways={[id]:g};calls=[];
+ const local={...rest,get:async route=>{if(route.endsWith('/messages/public'))throw Object.assign(Error(),{status:404,code:10008});return rest.get(route);}};
+ startGiveaways(local);
+ try{
+  await tickGiveaways(local);await tickGiveaways(local);
+  assert.equal(g.status,'draft');assert.equal(g.message,undefined);assert.equal(calls.length,0);
+ }finally{await stopGiveaways();}
+});

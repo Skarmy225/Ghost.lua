@@ -33,13 +33,16 @@ test('grouped website release catches up once and owner preview uses the same pu
  try{
   global.fetch=fetcher(rows);store.save=async()=>{};
   store.data.releaseUpdates={enabled:true,channel:owner.data.values[0],seen:['1.0.0'],initialized:true};
-  const preview={...owner,data:{custom_id:'updates:test'}};
+  const preview={...owner,channel_id:'444444444444444444',data:{custom_id:'updates:test'}};
   await handleReleaseUpdates(rest,{...preview,guild_id:'333333333333333333'});
+  await handleReleaseUpdates(rest,{...preview,channel_id:undefined});
+  assert.equal(posts.length,0);
   await handleReleaseUpdates(rest,preview);await handleReleaseUpdates(rest,preview);
   assert.equal(posts.length,1);assert.deepEqual(store.data.releaseUpdates.seen,['1.0.0']);
   await checkReleases(rest);await checkReleases(rest);
   assert.equal(posts.length,2);
-  assert.equal(posts[0].route,'/channels/'+owner.data.values[0]+'/messages');
+  assert.equal(posts[0].route,'/channels/'+preview.channel_id+'/messages');
+  assert.equal(posts[1].route,'/channels/'+owner.data.values[0]+'/messages');
   const {nonce,enforce_nonce,...card}=posts[1].body;
   assert.deepEqual(posts[0].body,card);
   assert.match(card.embeds[0].description,/UI & Interface.*New home.*Core.*Fixed/s);

@@ -270,7 +270,7 @@ test('persistent admin starts with two coloured controls, uses static navigation
   const {adminCommand,adminPanel}=await import('../src/admin.js');assert.equal(adminCommand.name,'admin');assert.ok(!adminCommand.options);
   const home=adminPanel();assert.deepEqual(controlsOf(home).map(b=>b.label),['Bot','Functions']);assert.deepEqual(controlsOf(home).map(b=>b.style),[1,3]);assert.equal(home.flags,32768);
   const base={id:'i',token:'fake',guild_id:config.guildId,channel_id:channel,member:{user:{id:owner}}},rest={post:async()=>{}};
-  const functions=await navigate(rest,base,['Functions']);assert.deepEqual(controlsOf(functions).map(b=>b.label),['Ticket support','Accounts & plans','Verification','Stat channels','Giveaways','Website updates','Roblox updates','Server rules','Back']);
+  const functions=await navigate(rest,base,['Functions']);assert.deepEqual(controlsOf(functions).map(b=>b.label),['Ticket support','Accounts & plans','Verification','Stat channels','Giveaways','Website updates','Roblox updates','Server rules','Community','Back']);
   const roblox=await navigate(rest,base,['Functions','Roblox updates']);assert.ok(controlsOf(roblox).some(c=>c.custom_id==='roblox:channel'));assert.ok(controlsOf(roblox).some(c=>c.custom_id==='roblox:platforms'));
   const support=await navigate(rest,base,['Functions','Ticket support']);assert.deepEqual(controlsOf(support).map(b=>b.label),['AI: On','Ticket setup','Ticket settings','AI setup','AI settings','Knowledge / integrations','Transcripts','Tickets: Everyone','New accounts: Blocked','Back']);
   const setup=await navigate(rest,base,['Functions','Ticket support','AI setup']);assert.deepEqual(controlsOf(setup).map(b=>b.label),['View / select','Add','Edit','Delete','Back']);
@@ -557,10 +557,12 @@ test('AI answers a provided opening description automatically once without waiti
  const oldDelay=config.aiCooldownMs;config.aiCooldownMs=10;let topic='',packet,calls=0,answered;
  const waiting=new Promise(r=>{answered=r;});const original=globalThis.fetch;
  globalThis.fetch=async(_,o)=>{calls++;packet=JSON.parse(o.body);return new Response(JSON.stringify({choices:[{message:{content:'What error appears when you launch Lithium?'}}]}));};
- tickets.initTickets({get:async route=>route.endsWith('/roles')?[{id:staff}]:route===`/channels/${category}`?{guild_id:config.guildId,type:4}:route===`/channels/${channel}`?{guild_id:config.guildId,topic}:[{id:'header',author:{id:config.appId,bot:true}}],post:async(route,o)=>{if(route===`/guilds/${config.guildId}/channels`)return {id:channel};if(route===`/channels/${channel}/messages`&&o.body.content)answered();return {id:'header'};},patch:async(_,o)=>{if(o.body.topic)topic=o.body.topic;return {id:channel,guild_id:config.guildId,topic};}});
+ tickets.initTickets({get:async route=>route.endsWith('/roles')?[{id:staff}]:route===`/channels/${category}`?{guild_id:config.guildId,type:4}:route===`/channels/${channel}`?{guild_id:config.guildId,topic}:[{id:'header',author:{id:config.appId,bot:true}}],post:async(route,o)=>{if(route===`/guilds/${config.guildId}/channels`)return {id:channel};if(route===`/channels/${channel}/messages`&&o.body.content)answered(o.body);return {id:'header'};},patch:async(_,o)=>{if(o.body.topic)topic=o.body.topic;return {id:channel,guild_id:config.guildId,topic};}});
  try{
   await tickets.onInteraction({type:5,id:'i',token:'fake',guild_id:config.guildId,channel_id:'panel',member:{user:{id:customer,username:'customer'}},data:{custom_id:'support:form',components:[{component:{custom_id:'kind',values:['app']}},{component:{custom_id:'details',value:'Lithium closes while starting.'}}]}});
   let deadline;try{await Promise.race([waiting,new Promise((_,reject)=>{deadline=setTimeout(()=>reject(new Error('Opening answer never arrived')),6000);})]);}finally{clearTimeout(deadline);}
+  assert.deepEqual((await waiting).message_reference,{message_id:'header',fail_if_not_exists:false});
+  assert.equal((await waiting).allowed_mentions.replied_user,false);
   assert.equal(calls,1);assert.match(JSON.stringify(packet.messages),/Lithium closes while starting/);await tickets.runAnswer(channel);assert.equal(calls,1);assert.equal(store.data.tickets[channel].openingAnswered,true);
  }finally{globalThis.fetch=original;config.aiCooldownMs=oldDelay;delete store.data.tickets[channel];}
 });
@@ -582,4 +584,23 @@ test('admin toggle edits the same button and existing help panel, without postin
  const base={type:3,id:'i',token:'fake',guild_id:config.guildId,channel_id:channel,message:{id:'admin-message'},member:{user:{id:owner}}};
  await handleAdmin(rest,{...base,data:{custom_id:'admin:ticket-ai:off'}});assert.equal(config.aiEnabled,false);assert.equal(controlsOf(admin)[0].label,'AI: Off');assert.equal(controlsOf(admin)[0].style,4);assert.ok(!JSON.stringify(help).includes('DeepSeek'));assert.equal(help.components[0].components.find(c=>c.type===1).components[0].emoji.name,'💬');
  await handleAdmin(rest,{...base,data:{custom_id:'admin:ticket-ai:on'}});assert.equal(config.aiEnabled,true);assert.equal(controlsOf(admin)[0].label,'AI: On');assert.equal(controlsOf(admin)[0].style,3);assert.ok(!JSON.stringify(help).includes('DeepSeek'));assert.ok(posts.every(p=>p.type===6));assert.ok(!JSON.stringify(admin).includes(config.aiKey));store.data.supportPanels={};
+});
+
+test('Private storage keeps the ticket when the log destination is unsafe and sends the notice after repair',async()=>{
+ const previous=process.env.ARCHIVE_BACKEND,old=store.data.pendingTranscriptLogs;
+ process.env.ARCHIVE_BACKEND='supabase';store.data.pendingTranscriptLogs={};
+ let safe=false,read=false,posts=0;const id='1023456789abcdef';
+ const rest={get:async route=>{
+  if(route==='/channels/'+logs)return {guild_id:config.guildId,type:0,permission_overwrites:safe?[{id:config.guildId,deny:'1024',allow:'0'}]:[]};
+  if(route==='/channels/'+channel)return {permission_overwrites:[{id:config.appId,allow:'65536'}]};
+  if(route.startsWith('/users/'))return {username:'User'};
+  if(read)return [];read=true;return [{id:'first',content:'Test',author:{username:'Customer'}}];
+ },post:async()=>{posts++;return {id:'log1'};}};
+ try{
+  await archiveTranscript(rest,channel,customer,owner,{ticketId:id,review:{violation:{active:false}}},async()=>'https://osavauxqnqfecpxahwgp.supabase.co/storage/v1/object/authenticated/lithium-transcripts/ticket-'+id+'.txt');
+  assert.equal(posts,0);assert.ok(store.data.pendingTranscriptLogs[id]);
+  safe=true;const {flushTranscriptLogs}=await import('../src/transcripts.js');
+  await flushTranscriptLogs(rest);await flushTranscriptLogs(rest);
+  assert.equal(posts,1);assert.deepEqual(store.data.pendingTranscriptLogs,{});
+ }finally{if(previous===undefined)delete process.env.ARCHIVE_BACKEND;else process.env.ARCHIVE_BACKEND=previous;store.data.pendingTranscriptLogs=old;}
 });

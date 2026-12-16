@@ -340,7 +340,8 @@ export async function runAnswer(id) {
     if(resolutionClose){await finishTicketClose(id,t,botId, 'Lithium',resolutionClose);return;}
     if(resolutionQuestionPosted)return;
     if (!answer) {await requestStaff(id,t,{silent:true,reason:'AI response unavailable; continue support here'}).catch(e=>safeLog('[staff-request]',e));await store.save();await refreshTicketPanel(id,t);return;}
-    await rest.post(Routes.channelMessages(id),{body:{content:answer.slice(0,1900),flags:4096,allowed_mentions:{parse:[]}}});
+    const reference=!t.lastReplyAt&&t.headerId?{message_reference:{message_id:t.headerId,fail_if_not_exists:false}}:{};
+    await rest.post(Routes.channelMessages(id),{body:{...reference,content:answer.slice(0,1900),flags:4096,allowed_mentions:{parse:[],replied_user:false}}});
     t.lastReplyAt=Date.now();await store.save();
   } finally { stopTyping(); busy.delete(id); }
 }

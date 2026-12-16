@@ -87,7 +87,7 @@ export function releaseUpdatesAdmin(notice=''){
   ...(state.pending?[{name:'Delivery paused',value:`Release ${state.pending.version} needs a channel check. Resume marks that release handled to prevent duplicates.`}]:[]),
   ...(notice?[{name:'Result',value:notice}]:[])
  ],components:[{type:10,content:'**Updates channel**\nWhere future website releases will be posted.'},{type:1,components:[{type:8,custom_id:'updates:channel',placeholder:'Updates channel',channel_types:[0,5],min_values:1,max_values:1,...(state.channel?{default_values:[{id:state.channel,type:'channel'}]}:{})}]},
- {type:1,components:[{type:2,style:state.enabled?4:3,label:state.enabled?'Turn off':'Enable',custom_id:state.enabled?'updates:off':'updates:on'},{type:2,style:1,label:'Check source',custom_id:'updates:check'},{type:2,style:1,label:'Test message',custom_id:'updates:test',disabled:!state.channel},...(state.pending?[{type:2,style:4,label:'Resume after checking',custom_id:'updates:resume'}]:[]),{type:2,style:2,label:'Back',custom_id:'admin:page:functions'}]}]});
+ {type:1,components:[{type:2,style:state.enabled?4:3,label:state.enabled?'Turn off':'Enable',custom_id:state.enabled?'updates:off':'updates:on'},{type:2,style:1,label:'Check source',custom_id:'updates:check'},{type:2,style:1,label:'Test message',custom_id:'updates:test'},...(state.pending?[{type:2,style:4,label:'Resume after checking',custom_id:'updates:resume'}]:[]),{type:2,style:2,label:'Back',custom_id:'admin:page:functions'}]}]});
 }
 export async function handleReleaseUpdates(rest,i){
  if(i.type!==3||!i.data?.custom_id?.startsWith('updates:'))return false;
@@ -109,13 +109,14 @@ export async function handleReleaseUpdates(rest,i){
   }else if(action==='off'){state.enabled=false;await saveChange(state);notice='Updates paused.';
   }else if(action==='test'){
    if(Date.now()-lastTest<10000){notice='Wait ten seconds between test posts.';return;}
-   await validateChannel(rest,state.channel);
+   const channel=i.channel_id??i.channel?.id;
+   await validateChannel(rest,channel);
    latest=await fetchReleases();lastCheck=Date.now();lastError='';
    const release=latest.at(-1);
    if(!release){notice='There are no releases to preview.';return;}
    lastTest=Date.now();
-   const sent=await rest.post(Routes.channelMessages(state.channel),{body:releaseCard(release)});
-   notice=`[Posted ${release.version}](https://discord.com/channels/${config.guildId}/${state.channel}/${sent.id}) in <#${state.channel}>.`;
+   const sent=await rest.post(Routes.channelMessages(channel),{body:releaseCard(release)});
+   notice=`[Posted ${release.version}](https://discord.com/channels/${config.guildId}/${channel}/${sent.id}) in <#${channel}>.`;
   }else if(action==='check'){
    if(Date.now()-lastCheck<30000){notice='The source was just checked. Its latest result is shown above.';return;}
    // Checking source is read-only and never delivers a public message.

@@ -1,3 +1,4 @@
+import {postgresEnabled} from './postgres-store.js';
 import { Routes } from '@discordjs/core';
 import { randomBytes, createHmac, createHash } from 'node:crypto';
 import { config } from './config.js';
@@ -23,7 +24,11 @@ export async function* messagePages(rest, channel) {
 const nameOf=u=>u?.username?`${u.global_name?u.global_name+' (@':'@'}${u.username}${u.discriminator&&u.discriminator!=='0'?'#'+u.discriminator:''}${u.global_name?')':''}`:'Unknown user';
 const clean=value=>String(value).replace(/[\r\n]/g,' ').slice(0,120);
 export async function archiveTranscript(rest,channel,owner,actor,metadata={},publish=publishTranscript) {
-  await privateLogChannel(rest,channel);
+  // The private object store verifies its own bucket. A broken Discord destination
+  // must never expose names, nor prevent the independently secured archive.
+  const destination=config.logChannel;
+  const independent=postgresEnabled()||process.env.ARCHIVE_BACKEND==='supabase';
+  if(!independent)await privateLogChannel(rest,channel);
   const source=await rest.get(Routes.channel(channel));
   if(!source.permission_overwrites?.some(p=>p.id===config.appId&&(BigInt(p.allow)&65536n)))throw new Error('Cannot verify transcript read permission');
   const ticketId=metadata.ticketId||randomBytes(8).toString('hex');
@@ -58,14 +63,38 @@ export async function archiveTranscript(rest,channel,owner,actor,metadata={},pub
   if(Buffer.byteLength(JSON.stringify(snapshot))>64_000_000)throw new Error('Replay archive exceeds 64 MB; ticket retained');
   if(!snapshot.review.violation)snapshot.review.violation=await evaluateTranscriptReview(snapshot);
   const url=await publish(ticketId,content,snapshot,[...assets.values()]);
-  const archiveLink=process.env.ARCHIVE_BACKEND==='supabase'?/^https:\/\/osavauxqnqfecpxahwgp\.supabase\.co\/storage\/v1\/object\/authenticated\/lithium-transcripts\/ticket-[a-f0-9]{16}\.txt$/:/^https:\/\/github\.com\/Skarmy225\/Ghost\.lua\/blob\/lithium-transcripts\/ticket-[a-f0-9]{16}\.txt$/;
-  if(!archiveLink.test(url))throw new Error('Invalid archive link');
+  const archiveLink=postgresEnabled()?/^lithium-postgres:\/\/archive\/ticket-[a-f0-9]{16}\.txt$/:process.env.ARCHIVE_BACKEND==='supabase'?/^https:\/\/osavauxqnqfecpxahwgp\.supabase\.co\/storage\/v1\/object\/authenticated\/lithium-transcripts\/ticket-[a-f0-9]{16}\.txt$/:/^https:\/\/github\.com\/Skarmy225\/Ghost\.lua\/blob\/lithium-transcripts\/ticket-[a-f0-9]{16}\.txt$/;
+  if(!archiveLink.test(url)||!url.endsWith('ticket-'+ticketId+'.txt'))throw new Error('Invalid archive link');
+  if(independent){
+    store.data.pendingTranscriptLogs??={};
+    store.data.pendingTranscriptLogs[ticketId]={channel,ownerName,actorName};
+    await store.save();
+    await flushTranscriptLogs(rest);
+  }else await deliverLog(rest,ticketId,ownerName,actorName,destination);
+  return {ticketId,url};
+}
+let flushing=false;
+export async function flushTranscriptLogs(rest){
+  if(flushing)return;
+  flushing=true;
+  try{
+    for(const [id,item] of Object.entries(store.data.pendingTranscriptLogs||{}).slice(0,10)){
+      const destination=config.logChannel;
+      try{await privateLogChannel(rest,item.channel);}catch{return;}
+      if(store.data.pendingTranscriptLogs[id]!==item)continue;
+      try{await deliverLog(rest,id,item.ownerName,item.actorName,destination);}catch{return;}
+      delete store.data.pendingTranscriptLogs[id];
+      await store.save();
+    }
+  }finally{flushing=false;}
+}
+async function deliverLog(rest,ticketId,ownerName,actorName,destination){
+  if(destination!==config.logChannel)throw Error('Transcript channel changed');
   store.data.transcriptLogs??={};const refs=store.data.transcriptLogs[ticketId]||[];
   let logged=false;
-  for(const ref of refs)try{await rest.patch(Routes.channelMessage(ref.channel,ref.message),{body:transcriptLog(ticketId,ownerName,actorName)});logged=true;}catch(e){if(e.status!==404)throw e;}
-  if(!logged){const log=await rest.post(Routes.channelMessages(config.logChannel),{body:transcriptLog(ticketId,ownerName,actorName)});if(log?.id)refs.push({channel:config.logChannel,message:log.id});}
+  for(const ref of refs.filter(r=>r.channel===destination))try{await rest.patch(Routes.channelMessage(ref.channel,ref.message),{body:transcriptLog(ticketId,ownerName,actorName)});logged=true;}catch(e){if(e.status!==404)throw e;}
+  if(!logged){const log=await rest.post(Routes.channelMessages(destination),{body:{...transcriptLog(ticketId,ownerName,actorName),nonce:'log-'+ticketId,enforce_nonce:true}});if(log?.id)refs.push({channel:destination,message:log.id});}
   store.data.transcriptLogs[ticketId]=refs;await store.save();
-  return {ticketId,url};
 }
 export async function privateLogChannel(rest,channel) {
   if(!config.logChannel||config.logChannel===channel)throw new Error('Configure a separate private log channel');
@@ -94,6 +123,7 @@ function snapshotMessage(m){
 }
 
 export async function deleteTranscriptLogs(rest,ticketId){
+ for(const ref of Object.keys(store.data.pendingTranscriptLogs||{}))if(!ticketId||ref===ticketId)delete store.data.pendingTranscriptLogs[ref];
  let count=0;const channels=new Set([config.logChannel].filter(Boolean));
  for(const [ref,logs]of Object.entries(store.data.transcriptLogs||{}))if(!ticketId||ref===ticketId)for(const l of logs)channels.add(l.channel);
  for(const logChannel of channels)try{

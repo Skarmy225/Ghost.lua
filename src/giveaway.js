@@ -52,7 +52,7 @@ ${prizes(g)}
 **${g.status==='ended'?'Closed':'Ends'}** <t:${Math.floor((g.ended||g.ends)/1000)}:F>`:''}${g.message?`
 
 [Open giveaway message](https://discord.com/channels/${config.guildId}/${g.channel}/${g.message})`:''}
--# Reference: ${g.id}${g.lastError?'\n\n\u26a0\ufe0f An update could not be completed. Check the channel permissions and try again.':''}`});
+-# Reference: ${g.id}${g.missingPanel&&!g.message?' · Public message deleted.':''}${g.lastError?'\n\n\u26a0\ufe0f An update could not be completed. Check the channel permissions and try again.':''}`});
  const controls=[];if(['draft','scheduled'].includes(g.status))controls.push(button('Publish now',`publish:${g.id}`,3),button('Set publish time',`schedule:${g.id}`,1));if(g.status==='open')controls.push(button('Draw winners early',`early:${g.id}`,1),button('Cancel giveaway',`cancel:${g.id}`,4));if(g.status==='ended'&&g.winners?.some(w=>w.dmError))controls.push(button('Retry winner DMs',`retry-dm:${g.id}`,1));if(g.status==='publishing')controls.push(button('Recover posted panel',`recover:${g.id}`,1));if(g.status!=='deleting')controls.push(button('Delete giveaway',`delete:${g.id}`,4));if(controls.length)components.push(row(...controls));}
 
  return adminCard({title:'Functions / Giveaways',description:`Create a draft, choose when to publish, then manage the giveaway here.\n\n**Live** ${active.length}/5   |   **Scheduled** ${records().filter(x=>x.status==='scheduled').length}   |   **Drafts** ${records().filter(x=>x.status==='draft').length}${notice?'\n\n'+notice:''}`,color:0xd7263d,components});
@@ -109,7 +109,19 @@ This key belongs to your Discord account. Keep it private.
  ]}],allowed_mentions:quiet};};
 
 const update=(rest,i,notice='',selected)=>rest.patch(Routes.webhookMessage(config.appId,i.token),{body:giveawayAdmin(notice,selected)});
-async function repaint(rest,g){const body=giveawayPanel(g);if(g.message)await rest.patch(Routes.channelMessage(g.channel,g.message),{body});g.publicAccent=body.components[0].accent_color;g.publicVersion=13;g.dirty=false;g.lastPaint=Date.now();delete g.lastError;}
+function detachPanel(g){
+ g.missingPanel=g.message;delete g.message;delete g.lastError;g.dirty=false;
+ // A deleted preview needs explicit owner publication. Live draws and awards continue.
+ if(['scheduled','publishing'].includes(g.status)){
+  g.status='draft';delete g.publishAt;delete g.ends;delete g.previewPosting;
+ }
+}
+async function repaint(rest,g){
+ if(!g.message)return;
+ const body=giveawayPanel(g);
+ try{await rest.patch(Routes.channelMessage(g.channel,g.message),{body});}
+ catch(e){if(e.code!==10008)throw e;detachPanel(g);return;}
+ g.publicAccent=body.components[0].accent_color;g.publicVersion=13;g.dirty=false;g.lastPaint=Date.now();delete g.lastError;}
 async function scheduledPreview(rest,g){
  if(g.message)return;
  await validateSetup(rest,g);
@@ -126,8 +138,8 @@ async function recover(rest,g){const messages=g.message?[await rest.get(Routes.c
 async function giveawayPings(rest,g){
  // Existing live giveaways only acquire an end notification; old results never ping again.
  if(!g.pings){if(!['open','drawing'].includes(g.status))return;g.pings={start:{done:true},end:{}};try{await store.save();}catch(e){delete g.pings;safeLog('[giveaway-ping-state]',e);return;}}
- const link=`https://discord.com/channels/${config.guildId}/${g.channel}/${g.message}`;
- for(const kind of ['start','end']){let p=g.pings[kind];if(!p||p.done)continue;const ready=kind==='start'?g.status==='open':g.status==='ended';if(!ready&&!p.sending)continue;
+ const link=`https://discord.com/channels/${config.guildId}/${g.channel}/${g.message||g.missingPanel}`;
+ for(const kind of ['start','end']){let p=g.pings[kind];if(!p||p.done||(!g.message&&!p.sending))continue;const ready=kind==='start'?g.status==='open':g.status==='ended';if(!ready&&!p.sending)continue;
  const users=[...new Set((g.winners||[]).map(w=>w.user))],content=kind==='start'?`@everyone\n${link}`:`${users.map(user=>`<@${user}>`).join(' ')}\n${link}`;
  try{
   if(kind==='end'&&!users.length){p.done=true;await store.save();continue;}
@@ -177,7 +189,9 @@ async function notifyWinners(rest,g,issue=issueGiveawayPrize){
  if(message){try{await rest.patch(Routes.channelMessage(channel.id,message.id),{body:notice});}catch(e){if(e.status!==404)throw e;message=null;}}if(!message)message=await rest.post(Routes.channelMessages(channel.id),{body:notice});w.dmChannel=channel.id;w.dmMessage=message.id;w.noticeVersion=7;delete w.dmError;}catch(e){w.dmError=true;safeLog('[giveaway-winner-dm]',e);}await store.save();
  }
 }
-export async function tickGiveaways(rest,services={}){if(stopped||tickBusy)return;tickBusy=true;try{await serial(async()=>{for(const g of records()){try{if(['cancelled','deleting'].includes(g.status)){g.status='deleting';await deleteGiveaway(rest,g);continue;}if(g.status==='scheduled'&&(!g.message||g.previewPosting))await scheduledPreview(rest,g);if(g.status==='scheduled'&&g.publishAt<=Date.now()){if(records().filter(x=>['open','drawing','publishing'].includes(x.status)).length>=5)continue;await publishGiveaway(rest,g);}if(g.status==='publishing'){await recover(rest,g);}if(g.status==='drawing'||g.status==='open'&&g.ends<=Date.now())await finishGiveaway(rest,g);if(g.status==='ended')await notifyWinners(rest,g,services.issuePrize);await giveawayPings(rest,g);if(g.message&&(g.dirty||g.lastError||g.publicVersion!==13||g.publicAccent!==giveawayAccent(g))&&Date.now()-(g.lastPaint||0)>10000){await repaint(rest,g);await store.save();}}catch(e){g.lastError=true;safeLog('[giveaway-worker]',e);}}});}finally{tickBusy=false;}}
+export async function tickGiveaways(rest,services={}){if(stopped||tickBusy)return;tickBusy=true;try{await serial(async()=>{for(const g of records()){try{if(['cancelled','deleting'].includes(g.status)){g.status='deleting';await deleteGiveaway(rest,g);continue;}if(g.status==='scheduled'&&(!g.message||g.previewPosting))await scheduledPreview(rest,g);if(g.status==='scheduled'&&g.publishAt<=Date.now()){if(records().filter(x=>['open','drawing','publishing'].includes(x.status)).length>=5)continue;await publishGiveaway(rest,g);}if(g.status==='publishing'){await recover(rest,g);}if(g.status==='drawing'||g.status==='open'&&g.ends<=Date.now())await finishGiveaway(rest,g);if(g.status==='ended')await notifyWinners(rest,g,services.issuePrize);await giveawayPings(rest,g);if(g.message&&(g.dirty||g.lastError||g.publicVersion!==13||g.publicAccent!==giveawayAccent(g))&&Date.now()-(g.lastPaint||0)>10000){await repaint(rest,g);await store.save();}}catch(e){if(e.code===10008&&g.message&&['scheduled','publishing'].includes(g.status)){
+ detachPanel(g);await store.save().catch(error=>safeLog('[giveaway-save]',error));continue;
+}g.lastError=true;safeLog('[giveaway-worker]',e);}}});}finally{tickBusy=false;}}
 export function startGiveaways(rest){stopped=false;timer=setInterval(()=>void tickGiveaways(rest).catch(e=>safeLog('[giveaway-tick]',e)),15000);timer.unref();}
 export async function stopGiveaways(){stopped=true;clearInterval(timer);await queue;}
 export async function handleGiveaway(rest,i,services={}){

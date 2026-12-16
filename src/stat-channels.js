@@ -94,7 +94,13 @@ export function startStatChannels(rest){
     if(ch?.guild_id!==config.guildId||ch.type!==ChannelType.GuildVoice)continue;
     const name=entry.metric==='health'?renderHealthChannel(entry,await (health??=fetchHealth())):statName(entry,await metricValue(entry,read));
     if(name!==ch.name){await rest.patch(Routes.channel(ch.id),{body:{name},reason:'Refresh stat display'});cooldown.set(ch.id,Date.now()+360000);}
-   }catch(e){safeLog('[stat-channel-refresh]',e);}
+   }catch(e){
+    if(e.code!==10003){safeLog('[stat-channel-refresh]',e);continue;}
+    const entries=store.data.statChannels;
+    store.data.statChannels=entries.filter(item=>item!==entry);
+    try{await store.save();cooldown.delete(entry.channelId);}
+    catch(error){store.data.statChannels=entries;safeLog('[stat-channel-save]',error);}
+   }
   }
  }).finally(()=>{active=false;}).catch(e=>safeLog('[stat-channels]',e));},60000);
  timer.unref();

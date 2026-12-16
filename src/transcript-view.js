@@ -5,7 +5,7 @@ import {store,isOwner} from './settings.js';
 import {loadTranscript,loadTranscriptText,transcriptArchiveVersion,loadTranscriptAssets,updateTranscriptReview,deleteTranscript,reviewArchivedTranscript} from './github-archive.js';
 import {gzip} from 'node:zlib';
 import {promisify} from 'node:util';
-import {transcriptButtonId,deleteTranscriptLogs} from './transcripts.js';
+import {transcriptButtonId,deleteTranscriptLogs,flushTranscriptLogs} from './transcripts.js';
 import {v2,text,sep,row,field} from './ui.js';
 import {safeLog,redact} from './security.js';
 const opening=new Set();let timer,stopping=false;
@@ -25,6 +25,7 @@ export function forgetTranscriptView(id){if(store.data.transcriptViews?.[id]){de
 export function startTranscriptCleanup(rest){timer=setInterval(()=>cleanupViews(rest).catch(e=>safeLog('[replay-cleanup]',e)),60000);timer.unref();}
 export function stopTranscriptViews(){stopping=true;clearInterval(timer);}
 export async function cleanupViews(rest){
+ await flushTranscriptLogs(rest);
  for(const [id,r]of Object.entries(store.data.transcriptViews||{}))if(r.expires<=Date.now())await removeView(rest,id,r);
 }
 async function removeView(rest,id,record){
@@ -98,7 +99,7 @@ export async function handleTranscriptView(rest,i,load=loadTranscript,loadText=l
   if(load===loadTranscript&&!snapshot.legacy&&!snapshot.review?.violation)snapshot=await reviewArchivedTranscript(ticketId);
   if(snapshot.guildId!==config.guildId||snapshot.ticketId!==ticketId||!Array.isArray(snapshot.messages)||snapshot.messages.length>10000)throw new Error('Wrong transcript');
   const record={ticketId,actor,guests:[],expires:Date.now()+30*60000,status:'loading',summary:summaryOf(snapshot)};
-  if(i.message?.id){store.data.transcriptLogs??={};const refs=store.data.transcriptLogs[ticketId]??=[];if(!refs.some(x=>x.channel===id&&x.message===i.message.id))refs.push({channel:id,message:i.message.id});}
+  if(i.message?.id&&!(i.message.flags&64)){store.data.transcriptLogs??={};const refs=store.data.transcriptLogs[ticketId]??=[];if(!refs.some(x=>x.channel===id&&x.message===i.message.id))refs.push({channel:id,message:i.message.id});}
   channel=await rest.post(Routes.guildChannels(config.guildId),{body:{name:`view・${ticketId}`,type:0,parent_id:config.ticketCategory,topic:topic(record),permission_overwrites:[
    {id:config.guildId,type:0,deny:'3072'},{id:actor,type:1,allow:'66560',deny:'2048'},{id:config.appId,type:1,allow:String(1024n|2048n|65536n|16n|536870912n|16384n|32768n)},
   ]}});

@@ -21,6 +21,10 @@ import { safeLog } from './security.js';
 import {startKnowledge,stopKnowledge} from './knowledge.js';
 import {purgeUploads} from './support-storage.js';
 import {handleAccount,startPlanSync,stopPlanSync} from './account-panel.js';
+import {createDiscordLogin} from './discord-login.js';
+import {postgresPool} from './postgres-store.js';
+import {memberCommand,handleMemberStats} from './member-stats.js';
+import {communityCommand,handleCommunity} from './community.js';
 import {panelCommand,handleVerification,startVerification,stopVerification} from './verification.js';
 import {handleTranscriptView,rememberTranscriptView,forgetTranscriptView,startTranscriptCleanup,stopTranscriptViews} from './transcript-view.js';
 await initSettings();
@@ -52,8 +56,8 @@ client.once(GatewayDispatchEvents.Ready, async ({ data }) => {
   console.log(`Logged in as ${data.user.username} (${data.user.id})`);
   try {
     // Upsert only our commands: never bulk-delete unrelated commands from the application.
-    for (const command of [adminCommand,panelCommand,statChannelCommand]) await rest.post(Routes.applicationGuildCommands(config.appId, config.guildId), {body: command});
-    console.log("/admin, /panel and /statchannel are registered");
+    for (const command of [adminCommand,panelCommand,statChannelCommand,memberCommand,communityCommand]) await rest.post(Routes.applicationGuildCommands(config.appId, config.guildId), {body: command});
+    console.log("Lithium guild commands registered");
   } catch (e) {
     safeLog("[command-register]", e);
     return;
@@ -96,7 +100,10 @@ client.on(GatewayDispatchEvents.Resumed, () => resumePresence());
 client.on(GatewayDispatchEvents.InteractionCreate, ({ data }) => {
   if (shuttingDown) return;
   if(data.guild_id!==config.guildId){if(!data.guild_id&&data.data?.custom_id?.startsWith('giveaway:claim:'))track(handleGiveaway(rest,data));return;}
-  track((async () => {if(!await handleGlobalSetup(rest,data)&&!await handleRules(rest,data)&&!await handlePresence(rest,data)&&!await handleReleaseUpdates(rest,data)&&!await handleRobloxUpdates(rest,data)&&!await handleGiveaway(rest,data)&&!await handleStatChannel(rest,data)&&!await handleAccount(rest,data)&&!await handleVerification(rest,data)&&!await handleAdmin(rest,data)&&!await handleTranscriptView(rest,data))await onInteraction(data);})());
+  track((async () => {
+    if(await handleMemberStats(rest,data)||await handleCommunity(rest,data))return;
+    if(!await handleGlobalSetup(rest,data)&&!await handleRules(rest,data)&&!await handlePresence(rest,data)&&!await handleReleaseUpdates(rest,data)&&!await handleRobloxUpdates(rest,data)&&!await handleGiveaway(rest,data)&&!await handleStatChannel(rest,data)&&!await handleAccount(rest,data)&&!await handleVerification(rest,data)&&!await handleAdmin(rest,data)&&!await handleTranscriptView(rest,data))await onInteraction(data);
+  })());
 });
 client.on(GatewayDispatchEvents.MessageCreate, ({ data }) => {
   if (data.guild_id !== config.guildId) return;
@@ -105,7 +112,13 @@ client.on(GatewayDispatchEvents.MessageCreate, ({ data }) => {
 
 // Optional health check for hosts that want an open port (Northflank: set PORT and a health check on /).
 if (config.port) {
-  createServer(async (_, res) => {
+  const login=createDiscordLogin({pool:process.env.DISCORD_LOGIN_ENABLED==='true'?postgresPool():undefined,origin:process.env.WEBSITE_ORIGIN,appId:config.appId});
+  createServer(async (req, res) => {
+    if(req.url.startsWith('/auth/')){
+      try{if(ready&&!shuttingDown&&await login(req,res))return;}
+      catch{res.statusCode=503;res.end();return;}
+      res.statusCode=404;res.end();return;
+    }
     const statuses = await gateway.fetchStatus().catch(() => new Map());
     const healthy = ready && !shuttingDown && [...statuses.values()].some(status => status === WebSocketShardStatus.Ready);
     res.writeHead(healthy ? 200 : 503, { "Content-Type": "text/plain" });

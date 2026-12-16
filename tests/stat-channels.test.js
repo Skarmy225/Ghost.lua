@@ -136,3 +136,22 @@ test('website status setup uses the new source and retains existing counters',as
   assert.deepEqual(store.data.statChannels.map(x=>x.metric),['role','health']);
  }finally{store.save=original;globalThis.fetch=originalFetch;delete store.data.statChannels;delete store.data.statChannelViewer;delete store.data.globalSetup;}
 });
+
+test('refresh removes only unknown channels and continues other displays',async t=>{
+ const {startStatChannels,stopStatChannels}=await import('../src/stat-channels.js');
+ let tick,saves=0,updated=0;
+ t.mock.method(globalThis,'setInterval',fn=>{tick=fn;return {unref(){}};});
+ t.mock.method(store,'save',async()=>{saves++;});
+ const previous=store.data.statChannels;
+ store.data.statChannels=['missing','denied','live'].map(channelId=>({channelId,metric:'roles',template:'Roles 0'}));
+ const rest={get:async route=>{
+  if(route.endsWith('/roles'))return [];
+  if(route.endsWith('/live'))return {id:'live',type:2,guild_id:config.guildId};
+  throw Object.assign(Error(),route.endsWith('/missing')?{code:10003,status:404}:{code:50001,status:403});
+ },patch:async()=>{updated++;}};
+ try{
+  startStatChannels(rest);tick();await stopStatChannels();
+  assert.deepEqual(store.data.statChannels.map(e=>e.channelId),['denied','live']);
+  assert.equal(saves,1);assert.equal(updated,1);
+ }finally{store.data.statChannels=previous;}
+});

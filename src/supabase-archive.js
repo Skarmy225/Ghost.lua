@@ -6,7 +6,7 @@ const digest=data=>createHash('sha256').update(data).digest('hex');
 const MAX=64_000_000;
 
 // Fixed origin and strict paths prevent credentials being redirected or sent to customer URLs.
-export function createArchiveStorage({key,fetchImpl=(...args)=>fetch(...args)}){
+export function createArchiveStorage({key,fetchImpl=(...args)=>fetch(...args),strict=false}){
  async function request(path,{method='GET',body,limit=MAX,missing=false,headers={}}={}){
   const secret=String(typeof key==='function'?key():key||'').trim();if(!secret)throw new Error('Archive credential missing');
   const response=await fetchImpl(`${ARCHIVE_ORIGIN}/storage/v1/${path}`,{method,redirect:'error',signal:AbortSignal.timeout(15000),headers:{apikey:secret,Authorization:`Bearer ${secret}`,...headers},body});
@@ -29,7 +29,7 @@ export function createArchiveStorage({key,fetchImpl=(...args)=>fetch(...args)}){
    if(prefix&&!/^files-[a-f0-9]{16}$/.test(prefix))throw new Error('Invalid archive prefix');
    const names=[];for(let offset=0;offset<100000;offset+=1000){const page=JSON.parse(await request(`object/list/${ARCHIVE_BUCKET}`,{method:'POST',body:JSON.stringify({prefix,limit:1000,offset,sortBy:{column:'name',order:'asc'}}),limit:2_000_000,headers:{'Content-Type':'application/json'}}));
     if(!Array.isArray(page)||page.length>1000)throw new Error('Invalid archive listing');
-    for(const entry of page){if(typeof entry.name!=='string')throw new Error('Invalid archive listing');const path=prefix?`${prefix}/${entry.name}`:entry.name;if(validArchivePath(path))names.push(path);else if(!prefix&&/^files-[a-f0-9]{16}$/.test(entry.name))names.push(entry.name);}
+    for(const entry of page){if(typeof entry.name!=='string')throw new Error('Invalid archive listing');const path=prefix?`${prefix}/${entry.name}`:entry.name;if(validArchivePath(path))names.push(path);else if(!prefix&&/^files-[a-f0-9]{16}$/.test(entry.name))names.push(entry.name);else if(strict)throw new Error('Unexpected archive object');}
     if(page.length<1000)return names;
    }throw new Error('Archive listing exceeds safe limit');
   },
@@ -37,8 +37,7 @@ export function createArchiveStorage({key,fetchImpl=(...args)=>fetch(...args)}){
  };
 }
 
-export function createSupabaseArchive({key,guildId,evaluate,legacy,fetchImpl}){
- const storage=createArchiveStorage({key,fetchImpl});
+export function createSupabaseArchive({key,guildId,evaluate,legacy,fetchImpl,storage=createArchiveStorage({key,fetchImpl})}){
  const validate=(snapshot,ticketId)=>{if(snapshot.version!==1||snapshot.ticketId!==ticketId||snapshot.guildId!==guildId||!Array.isArray(snapshot.messages)||snapshot.messages.length>10000)throw new Error('Invalid archive');return snapshot;};
  async function snapshotOf(ticketId){const bytes=await storage.get(`ticket-${ticketId}.json`,{missing:true});if(bytes)return validate(JSON.parse(bytes),ticketId);return legacy((await storage.get(`ticket-${ticketId}.txt`)).toString('utf8'),ticketId);}
  return {
@@ -48,7 +47,7 @@ export function createSupabaseArchive({key,guildId,evaluate,legacy,fetchImpl}){
    for(const asset of assets)await storage.put(`files-${ticketId}/${asset.hash}`,asset.data);
    if(snapshot)await storage.put(`ticket-${ticketId}.json`,Buffer.from(JSON.stringify(snapshot)));
    await storage.put(`ticket-${ticketId}.txt`,text);
-   return `${ARCHIVE_ORIGIN}/storage/v1/object/authenticated/${ARCHIVE_BUCKET}/ticket-${ticketId}.txt`;
+   return storage.reference?.(`ticket-${ticketId}.txt`)??`${ARCHIVE_ORIGIN}/storage/v1/object/authenticated/${ARCHIVE_BUCKET}/ticket-${ticketId}.txt`;
   },
   async read(ticketId,textOnly){
    await storage.checkPrivate();if(!textOnly)return snapshotOf(ticketId);

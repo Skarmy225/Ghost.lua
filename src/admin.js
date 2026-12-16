@@ -9,6 +9,7 @@ import {serverSourceDefinitions,validateServerSelections,inspectServerSources,SE
 import {adminCard} from './admin-layout.js';
 import {verificationAdmin} from './verification.js';
 import {accountAdmin} from './account-panel.js';
+import {communityAdmin} from './community.js';
 import {randomBytes} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {Routes} from '@discordjs/core';
@@ -21,7 +22,7 @@ import {safeLog} from './security.js';
 import {handleProfile} from './profile-ui.js';
 import {ticketSetupPanel} from './setup-ui.js';
 import {archiveRepo,archiveBranch,deleteAllTranscripts} from './github-archive.js';
-import {deleteTranscriptLogs} from './transcripts.js';
+import {transcriptButtonId,deleteTranscriptLogs} from './transcripts.js';
 import {closeAllTranscriptViews} from './transcript-view.js';
 import {rebuildKnowledge,knowledgeStatus} from './knowledge.js';
 export const adminCommand={name:'admin',description:'Open the bot management panel',type:1,default_member_permissions:'0',contexts:[0]};
@@ -56,6 +57,7 @@ export function adminPanel(page='home',notice=''){
  if(page==='statChannels')return statAdminPanel(notice);
  if(page==='verification')return verificationAdmin(notice);
  if(page==='accounts')return accountAdmin(notice);
+ if(page==='community')return communityAdmin(notice);
  if(['tickets','ai'].includes(page))page='support';
  let title,description,buttons=[],fields=[],colour=0x5865f2;
  const go=(label,page,style=2)=>btn(label,`page:${page}`,style);
@@ -70,15 +72,17 @@ export function adminPanel(page='home',notice=''){
   title='Bot / Setup';description='General bot setup, separate from tickets and AI.';fields=[{name:'Website',value:config.siteUrl||'Not set'}];buttons=[btn('Website link','group:botSetup',1),go('Back','bot')];
  }else if(page==='functions'){
   title='Functions';description='Choose a function. Setup contains essentials; Settings opens all of its tuning parameters together.';colour=0x2ecc71;
-  buttons=[go('Ticket support','support',1),go('Accounts & plans','accounts',1),go('Verification','verification',3),go('Stat channels','statChannels',3),go('Giveaways','giveaways',3),go('Website updates','updates',3),go('Roblox updates','robloxUpdates',1),go('Server rules','rules',1),go('Back','home')];
+  buttons=[go('Ticket support','support',1),go('Accounts & plans','accounts',1),go('Verification','verification',3),go('Stat channels','statChannels',3),go('Giveaways','giveaways',3),go('Website updates','updates',3),go('Roblox updates','robloxUpdates',1),go('Server rules','rules',1),go('Community','community',1),go('Back','home')];
  }else if(page==='support'){
   title='Functions / Ticket support';description='Tickets and their AI assistant belong to the same support function. Setup contains essentials; Settings opens the detailed parameters together.';
   fields=[{name:'Tickets',value:`Moderator role: ${mention(config.staffRole)}\nCategory: ${mention(config.ticketCategory)}\nLogs: ${mention(config.logChannel)}`,inline:true},{name:'AI assistant',value:`Function: ${config.ticketAiEnabled===false?'Off':'On'}\nKey: ${config.activeAiName||'Not configured'}\n${config.aiDailyLimit} calls/day · ${config.aiMaxReplies} replies/ticket`,inline:true}];
   const access=ticketAccess();fields.push({name:'Who can open tickets',value:`${access.verifiedOnly?'Verified members only':'Everyone in the server'}${access.verifiedOnly&&!store.data.globalSetup?.verifiedRole?' (verified role missing; ticket opening blocked)':''}\nAccounts under ${TICKET_MIN_AGE_DAYS} days old: ${access.minAge?'blocked':'allowed'}\nStaff and owners are never blocked.`});
   buttons=[btn(config.ticketAiEnabled===false?'AI: Off':'AI: On',`ticket-ai:${config.ticketAiEnabled===false?'on':'off'}`,config.ticketAiEnabled===false?4:3),go('Ticket setup','ticketSetup',1),btn('Ticket settings','group:ticketSettings',3),go('AI setup','keys',1),btn('AI settings','group:aiSettings',3),go('Knowledge / integrations','knowledge'),go('Transcripts','transcripts'),btn(access.verifiedOnly?'Tickets: Verified only':'Tickets: Everyone','ticket-access:verified',access.verifiedOnly?3:2),btn(access.minAge?'New accounts: Blocked':'New accounts: Allowed','ticket-access:age',access.minAge?3:4),go('Back','functions')];
  }else if(page==='transcripts'){
+  const pending=Object.keys(store.data.pendingTranscriptLogs||{}).length;
+  if(pending)fields.push({name:'Waiting for a private channel',value:`${pending} archived. Choose a private transcript channel under Bot → Global setup → Destinations. Lithium retries every minute.`});
   title='Ticket support / Transcripts';description='Delete all saved ticket archives, their transcript log messages and temporary replay channels. Open tickets are kept. Git history can still retain previous commits; this is not a purge of GitHub history.';
-  buttons=[btn('Delete every transcript','transcripts-delete',4),go('Back','support')];
+  buttons=[...(pending?[btn('Pending transcripts','pending:0',1)]:[]),btn('Delete every transcript','transcripts-delete',4),go('Back','support')];
  }else if(page==='knowledge'){
   const state=knowledgeStatus();title='Ticket support / Knowledge and integrations';description='Approved website pages, public Discord FAQ pins and team notes. Server reading uses its own checked channel list. Reload updates the search index without posting in server channels.';
   fields=[{name:'Knowledge',value:`Passages: ${state.passages}\nPublic channels: ${state.channels}\nLast refresh: ${state.lastRefresh||'Not loaded'}\nUnavailable sources: ${state.failures.length}`},{name:'Discord server context',value:`Configured sources: ${serverSourceDefinitions().length}\nCustomer permissions are checked live. Open Server channels to see readiness and edit selections.`},{name:'Account and file storage',value:config.supabaseServiceKey?'Credential present — backend/migration still requires validation.':'Not connected. Configure the backend credential privately in Northflank; never enter it in Discord.'},{name:'Sources and downloads',value:'Manage Discord sources with Server channels. Website pages and release downloads are in knowledge.config.json and downloads.json. Team instructions are in AI settings.'}];
@@ -92,7 +96,7 @@ export function adminPanel(page='home',notice=''){
   buttons=[btn('View / select','keys:view',1),btn('Add','keys:add',3),btn('Edit','keys:edit',1),btn('Delete','keys:delete',4),go('Back','support')];
  }else{
   title='Bot / Maintenance';description='Status, action history, encrypted recovery backup and ticket recovery.';
-  fields=[{name:'Archive',value:process.env.ARCHIVE_BACKEND==='supabase'?'Private Supabase storage':`${archiveRepo}\nBranch: ${archiveBranch}`},{name:'Runtime',value:`Open tickets: ${Object.keys(store.data.tickets).length}\nAI: ${config.activeAiName||'No key'}`}];
+  fields=[{name:'Archive',value:process.env.LITHIUM_DATABASE_URL?'Private PostgreSQL':process.env.ARCHIVE_BACKEND==='supabase'?'Private Supabase storage':`${archiveRepo}\nBranch: ${archiveBranch}`},{name:'Runtime',value:`Open tickets: ${Object.keys(store.data.tickets).length}\nAI: ${config.activeAiName||'No key'}`}];
   buttons=[btn('Recent changes','audit'),btn('Download backup','backup',1),btn('Recover this ticket','recover',4),go('Back','bot')];
  }
  if(notice)fields.push({name:'Result',value:notice.slice(0,1000)});
@@ -154,6 +158,15 @@ export async function handleAdmin(rest,i){
  if(i.guild_id!==config.guildId||!isOwner(i.member?.user?.id)){await reply(rest,i,'Only the configured bot owner can use these controls.');return true;}
  if(command){await openCommand(rest,i);return true;}
  const [,action,name]=i.data.custom_id.split(':');
+ if(action==='pending'&&i.type===3){
+  const entries=Object.entries(store.data.pendingTranscriptLogs||{}),offset=Math.max(0,Number(name)||0);
+  const components=entries.slice(offset,offset+4).map(([id,item])=>({type:1,components:[
+   {type:2,style:1,label:('View '+item.ownerName).slice(0,80),custom_id:transcriptButtonId(id)},
+   {type:2,style:2,label:'Download '+id,custom_id:transcriptButtonId(id,'download')}
+  ]}));
+  if(offset||entries.length>4)components.push({type:1,components:[...(offset?[btn('Previous','pending:'+Math.max(0,offset-4))]:[]),...(entries.length>offset+4?[btn('Next','pending:'+(offset+4))]:[])]});
+  await rest.post(Routes.interactionCallback(i.id,i.token),{body:{type:i.message?.flags&64?7:4,data:{flags:64,content:entries.length+' archived tickets waiting for a private channel.',components,allowed_mentions:{parse:[]}}}});return true;
+ }
  if(action==='ticket-ai'&&i.type===3&&['on','off'].includes(name)){
   await rest.post(Routes.interactionCallback(i.id,i.token),{body:{type:6}});let notice;
   try{

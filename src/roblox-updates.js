@@ -109,17 +109,54 @@ function baseline(state,records){
 }
 function delivered(state,pending,message){
  if(pending.kind==='panel')state.panel={channel:pending.channel,message,hash:pending.hash};
- else{state.seen=[...new Set([...state.seen,...(pending.keys||[])])].slice(-512);state.lastPosted={channel:pending.channel,message};}
+ else{state.seen=[...new Set([...state.seen,...(pending.keys||[])])].slice(-512);if(message&&pending.kind==='notification')(state.alertCleanup??=[]).push({channel:pending.channel,message});}
  delete state.pending;
 }
+async function removeAlert(rest,state,item,confirmed=false){
+ const {channel,message}=item;
+ if(!snowflake(channel)||!snowflake(message)||message===state.panel?.message||message===state.retiredPanel?.message)return true;
+ const route=Routes.channelMessage(channel,message);
+ try{
+  if(!confirmed){
+   const old=await rest.get(route);
+   const [heading,details,url,...extra]=(old.content||'').split('\n');
+   const live=heading==='@everyone'&&details?.startsWith('🟢 **Roblox updated** · ');
+   const upcoming=/^<@&\d+>$/.test(heading)&&details?.startsWith('🟡 **Upcoming Roblox update detected** · ');
+   const names=details?.split(' · ')[1]?.split(', ');
+   if(!names||details.split(' · ').length!==2||!names.every(name=>platforms.includes(name)))return true;
+   const prefix=`https://discord.com/channels/${config.guildId}/${channel}/`;
+   if(old.author?.id!==config.appId||!(live||upcoming)||extra.length||!url?.startsWith(prefix)||!snowflake(url.slice(prefix.length)))return true;
+  }
+  await rest.delete(route);
+  return true;
+ }catch(e){if(e.status===404)return true;safeLog('[roblox-alert-cleanup]',e);return false;}
+}
+async function retryAlerts(rest,state){
+ // Legacy trackers also used lastPosted for the persistent panel before panelMode.
+ const legacy=state.panelMode&&state.lastPosted;
+ if(!legacy&&!state.alertCleanup?.length)return;
+ const items=state.alertCleanup||[],remaining=[];
+ if(legacy){items.push(legacy);delete state.lastPosted;}
+ for(const item of items)if(!await removeAlert(rest,state,item))remaining.push(item);
+ if(legacy||remaining.length!==items.length){state.alertCleanup=remaining;await save(state);}
+}
+async function confirmDelivery(rest,state,message){
+ const alert=state.pending.kind==='notification';
+ delivered(state,state.pending,message);
+ // Commit deduplication and the cleanup ID together before removing nonce evidence.
+ await save(state);
+ if(alert&&await removeAlert(rest,state,state.alertCleanup.at(-1),true)){
+  state.alertCleanup.pop();await save(state);
+ }
+}
 export async function checkRobloxUpdates(rest,{fetcher=fetch,records:supplied}={}){
- const state=structuredClone(settings());if(!state.enabled||!state.channel)return;
+ const state=structuredClone(settings());await retryAlerts(rest,state);if(!state.enabled||!state.channel)return;
  // Persist intent before delivery. A restart can recover a confirmed post or pause for inspection.
  if(state.pending){
   const messages=await rest.get(Routes.channelMessages(state.pending.channel),{query:new URLSearchParams({limit:'100'})});
   const found=messages.find(m=>m.author?.id===config.appId&&String(m.nonce)===state.pending.nonce);
   if(!found){lastError='Delivery uncertain. Check the channel, then use Resume after checking. Nothing was resent.';return;}
-  delivered(state,state.pending,found.id);await save(state);
+  await confirmDelivery(rest,state,found.id);
  }
  lastAttempt=Date.now();const records=relevant(supplied??await snapshot(selectedFeeds(state),fetcher),state);
  // Switch the old announcement stream to a persistent panel without announcing historical versions.
@@ -141,7 +178,7 @@ export async function checkRobloxUpdates(rest,{fetcher=fetch,records:supplied}={
  if(!state.panel){
   const nonce='rp'+randomBytes(11).toString('hex');state.pending={kind:'panel',channel:state.channel,nonce,hash};await save(state);
   const message=await rest.post(Routes.channelMessages(state.channel),{body:{...body,nonce,enforce_nonce:true},files:payload.files});
-  delivered(state,state.pending,message.id);await save(state);
+  await confirmDelivery(rest,state,message.id);
  }
  if(state.retiredPanel){
   try{const old=await rest.get(Routes.channelMessage(state.retiredPanel.channel,state.retiredPanel.message));if(old.author?.id!==config.appId)throw new Error('Previous panel is not owned by Lithium.');await rest.delete(Routes.channelMessage(state.retiredPanel.channel,state.retiredPanel.message));delete state.retiredPanel;await save(state);}catch(e){if(e.status===404){delete state.retiredPanel;await save(state);}else{lastError='Current panel works; the previous panel could not be removed. Check its channel permissions.';safeLog('[roblox-old-panel]',e);}}
@@ -157,7 +194,7 @@ export async function checkRobloxUpdates(rest,{fetcher=fetch,records:supplied}={
   state.pending={kind:'notification',channel:state.channel,keys,nonce};await save(state);
   const content=`${live?'@everyone':`<@&${state.upcomingRole}>`}\n${live?'🟢 **Roblox updated**':'🟡 **Upcoming Roblox update detected**'} · ${updates.map(r=>r.platform).join(', ')}\nhttps://discord.com/channels/${config.guildId}/${state.channel}/${state.panel.message}`;
   const message=await rest.post(Routes.channelMessages(state.channel),{body:{content,nonce,enforce_nonce:true,allowed_mentions:live?{parse:['everyone'],users:[],roles:[]}:{parse:[],users:[],roles:[state.upcomingRole]}}});
-  delivered(state,state.pending,message.id);await save(state);
+  await confirmDelivery(rest,state,message.id);
  }
 }
 const button=(label,action,style=2)=>({type:2,style,label,custom_id:'roblox:'+action});
@@ -236,7 +273,7 @@ export async function handleRobloxUpdates(rest,i){
 }
 export function startRobloxUpdates(rest){
  if(timer)return;stopped=false;
- const tick=()=>{void next(async()=>{if(stopped||!settings().enabled||Date.now()<retryAt)return;try{await checkRobloxUpdates(rest);}catch(e){retryAt=Date.now()+(e.retryAfter||300)*1000;lastError='Could not check or deliver updates. Waiting before a safe retry.';safeLog('[roblox-updates]',e);}});};
+ const tick=()=>{void next(async()=>{if(stopped||Date.now()<retryAt)return;try{await checkRobloxUpdates(rest);}catch(e){retryAt=Date.now()+(e.retryAfter||300)*1000;lastError='Could not check or deliver updates. Waiting before a safe retry.';safeLog('[roblox-updates]',e);}});};
  tick();timer=setInterval(tick,300000);timer.unref();
 }
 export function stopRobloxUpdates(){stopped=true;clearInterval(timer);timer=undefined;return queue;}
