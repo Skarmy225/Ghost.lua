@@ -2,6 +2,7 @@
 // - Customer panel (/panel type: Account): Link · Purchase · Redeem · Reset · Stats.
 // - Plan role sync: keeps Starter/Pro/Lifetime roles matching the database (was the sync-roles cron).
 // Every customer action is scoped to the Discord user who clicked; no input can name another account.
+import {canRevoke,revokeFlow} from './revoke.js';
 import {randomBytes} from 'node:crypto';
 import {Routes} from '@discordjs/core';
 import {config} from './config.js';
@@ -196,7 +197,7 @@ export function accountAdmin(notice=''){
   ...(notice?[{name:'Result',value:notice.slice(0,900)}]:[]),
  ],components:[
   ...PLANS.map(p=>({type:1,components:[{type:6,custom_id:`account:role:${p}`,placeholder:`${PLAN_NAMES[p]} role`,min_values:0,max_values:1,...(s.roles[p]?{default_values:[{id:s.roles[p],type:'role'}]}:{})}]})),
-  {type:1,components:[{type:2,style:s.syncEnabled?3:4,label:s.syncEnabled?'Role sync: On':'Role sync: Off',custom_id:'account:sync-toggle'},{type:2,style:1,label:'Run sync now',custom_id:'account:sync-now'},{type:2,style:2,label:'Back',custom_id:'admin:page:functions'}]},
+  {type:1,components:[{type:2,style:s.syncEnabled?3:4,label:s.syncEnabled?'Role sync: On':'Role sync: Off',custom_id:'account:sync-toggle'},{type:2,style:1,label:'Run sync now',custom_id:'account:sync-now'},...(canRevoke()?[{type:2,style:4,label:'Revoke unused key',custom_id:'account:revoke'}]:[]),{type:2,style:2,label:'Back',custom_id:'admin:page:functions'}]},
  ]});
 }
 let changes=Promise.resolve();
@@ -249,6 +250,7 @@ export async function handleAccount(rest,i){
   await rest.patch(Routes.webhookMessage(config.appId,i.token),{body:{content:'Account panel placed.',allowed_mentions:{parse:[]}}});return true;
  }
  const [,action,arg]=id.split(':');
+ if(action.startsWith('revoke')){await revokeFlow(rest,i,action,arg);return true;}
  if(['role','sync-toggle','sync-now'].includes(action)){await adminAction(rest,i,action,arg);return true;}
  if(throttled(user,action)){await respond(rest,i,say('Slow down','Please wait a moment before trying again.'));return true;}
  if(!supportBackendEnabled()){await respond(rest,i,unavailable());return true;}
