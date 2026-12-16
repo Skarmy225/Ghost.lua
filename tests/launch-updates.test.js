@@ -21,6 +21,32 @@ test('release feed is bounded data and never executable JavaScript',async()=>{
  assert.deepEqual(card.allowed_mentions,{parse:[]});assert.match(card.embeds[0].description,/\\\*\\\*test/);
 });
 
+test('grouped website release catches up once and owner preview uses the same public card without changing history',async()=>{
+ const grouped={version:'1.0.3',date:'2026-12-05',title:'Update Changelog',groups:[{name:'UI & Interface',items:['New home']},{name:'Core',items:['Fixed **bugs**']}]};
+ const rows=[grouped,{...release(),date:'2026-11-28'}];
+ assert.throws(()=>decodeReleases(feed([{...grouped,groups:[{name:'Bad',items:[null]}]}])));
+ const save=store.save,original=global.fetch,posts=[];
+ const rest={get:readyChannel,patch:async()=>{},post:async(route,{body})=>{
+  if(route.startsWith('/channels/'))posts.push({route,body});
+  return {id:'123'};
+ }};
+ try{
+  global.fetch=fetcher(rows);store.save=async()=>{};
+  store.data.releaseUpdates={enabled:true,channel:owner.data.values[0],seen:['1.0.0'],initialized:true};
+  const preview={...owner,data:{custom_id:'updates:test'}};
+  await handleReleaseUpdates(rest,{...preview,guild_id:'333333333333333333'});
+  await handleReleaseUpdates(rest,preview);await handleReleaseUpdates(rest,preview);
+  assert.equal(posts.length,1);assert.deepEqual(store.data.releaseUpdates.seen,['1.0.0']);
+  await checkReleases(rest);await checkReleases(rest);
+  assert.equal(posts.length,2);
+  assert.equal(posts[0].route,'/channels/'+owner.data.values[0]+'/messages');
+  const {nonce,enforce_nonce,...card}=posts[1].body;
+  assert.deepEqual(posts[0].body,card);
+  assert.match(card.embeds[0].description,/UI & Interface.*New home.*Core.*Fixed/s);
+  assert.deepEqual(card.allowed_mentions.parse,[]);
+ }finally{global.fetch=original;store.save=save;delete store.data.releaseUpdates;}
+});
+
 test('first enabled check baselines history, then posts once and survives restart',async()=>{
  const save=store.save;store.save=async()=>{};store.data.releaseUpdates={enabled:true,channel:'222222222222222222',seen:[],initialized:false};
  const sent=[];const rest={get:readyChannel,post:async(route,{body})=>{sent.push(body);return {id:'m'};}};

@@ -62,6 +62,26 @@ async function setAi(id, t, on) {
 }
 const discordName = u => u?.username ? `${u.global_name ? u.global_name+' (@' : '@'}${u.username}${u.discriminator&&u.discriminator!=='0'?'#'+u.discriminator:''}${u.global_name?')':''}` : 'Unknown user';
 const openTicketsOf = owner => Object.keys(store.data.tickets).filter(id => store.data.tickets[id].owner === owner);
+async function ownerAbsent(owner){
+  try{await rest.get(Routes.guildMember(config.guildId,owner));return false;}
+  catch(e){if(e.status===404&&e.code===10007)return true;throw e;}
+}
+export async function reconcileTicketOwners(removedOwner){
+  const owners=removedOwner?[removedOwner]:new Set(Object.values(store.data.tickets).map(t=>t.owner));
+  for(const owner of owners){
+    const ids=openTicketsOf(owner);
+    if(!ids.length||!owner||stopping)continue;
+    try{if(!await ownerAbsent(owner))continue;}
+    catch(e){safeLog('[ticket-member]',e);continue;}
+    for(const id of ids){
+      try{
+        const t=await ticketOf(id);
+        if(!stopping&&t?.owner===owner&&store.data.tickets[id]===t)
+          await finishTicketClose(id,t,botId,'Lithium',{ownerLeft:true});
+      }catch(e){safeLog('[ticket-departure]',e);}
+    }
+  }
+}
 async function openTicketLimit(owner){
  for(const id of openTicketsOf(owner)){try{await rest.get(Routes.channel(id));}catch(e){if(e.status!==404)throw e;forgetChannel(id);await store.save();}}
  const ids=openTicketsOf(owner);return ids.length>=config.ticketUserMaxOpen?ids[0]:null;
@@ -204,10 +224,11 @@ export async function onInteraction(i) {
 }
 
 async function finishTicketClose(id,t,actor,actorName,options={}){
- if(closing.has(id)||t.closing)return;
- closing.add(id);t.closing=true;delete t.closeConfirmation;delete t.panelError;await store.save();
+ if(closing.has(id)||t.closing||store.data.tickets[id]!==t)return;
+ closing.add(id);t.closing=true;delete t.closeConfirmation;delete t.panelError;
  try{
-  await refreshTicketPanel(id,t);
+  await store.save();
+  if(t.headerId)await refreshTicketPanel(id,t).catch(e=>{if(e.code!==10008)throw e;});
   await closeTicket(id,t,actor,actorName,options);
  }catch(e){
   safeLog('[close]',e);t.closing=false;delete t.panelErrorType;
@@ -344,11 +365,14 @@ async function conversation(id, t) {
   const initial = {role:'user',content:t.initialText};
   return [...(t.initialText ? [initial] : []),...recent.reverse()];
 }
-async function closeTicket(id,t,actor,actorName,{resolutionMessageId}={}) {
+async function closeTicket(id,t,actor,actorName,{resolutionMessageId,ownerLeft=false}={}) {
   t.ticketId ||= randomBytes(8).toString('hex');
   t.closing=true; await setAi(id,t,false);
   const source = await rest.get(Routes.channel(id));
-  const original = t.originalOverwrites || source.permission_overwrites;
+  let original = t.originalOverwrites || source.permission_overwrites;
+  // Discord rejects a channel permissions update that re-adds a departed member.
+  if(ownerLeft || (actor!==t.owner && original.some(p=>p.id===t.owner) && await ownerAbsent(t.owner)))
+    original=original.filter(p=>p.id!==t.owner);
   t.originalOverwrites=original;await store.save();
   try {
     // Freeze normal participants while archiving. Administrators can bypass Discord overwrites.

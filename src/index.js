@@ -13,7 +13,7 @@ import { REST } from "@discordjs/rest";
 import { WebSocketManager, WebSocketShardStatus } from "@discordjs/ws";
 import { Client, GatewayDispatchEvents, GatewayIntentBits, Routes } from "@discordjs/core";
 import { config } from "./config.js";
-import { initTickets, setBotUser, rememberChannel, forgetChannel, onInteraction, onMessage, stopTickets } from "./tickets.js";
+import { initTickets, setBotUser, rememberChannel, forgetChannel, onInteraction, onMessage, stopTickets, reconcileTicketOwners } from "./tickets.js";
 
 import { initSettings, store } from './settings.js';
 import { handleAdmin, adminCommand } from './admin.js';
@@ -31,14 +31,20 @@ const rest = new REST({ version: "10" }).setToken(config.token);
 const gateway = new WebSocketManager({
   token: config.token,
   // Message Content is a privileged intent: switch it on in the Developer Portal → Bot.
-  intents: GatewayIntentBits.Guilds | GatewayIntentBits.GuildVoiceStates | GatewayIntentBits.GuildMessages | GatewayIntentBits.MessageContent,
+  intents: GatewayIntentBits.Guilds | GatewayIntentBits.GuildMembers | GatewayIntentBits.GuildVoiceStates | GatewayIntentBits.GuildMessages | GatewayIntentBits.MessageContent,
   rest,
 });
 const client = new Client({ rest, gateway });
 initTickets(rest);
 
 let ready = false;
-let retentionTimer;
+let retentionTimer,ownerTimer;
+let checkingOwners=false;
+function checkTicketOwners(){
+  if(checkingOwners||shuttingDown||!ready)return;
+  checkingOwners=true;
+  track(reconcileTicketOwners().finally(()=>{checkingOwners=false;}));
+}
 
 client.once(GatewayDispatchEvents.Ready, async ({ data }) => {
   if (data.user.id !== config.appId) {safeLog('[identity-mismatch]',new Error()); return shutdown(1);}
@@ -54,6 +60,9 @@ client.once(GatewayDispatchEvents.Ready, async ({ data }) => {
   }
   ready = true;
   startAudit(rest,store);
+  checkTicketOwners();
+  ownerTimer=setInterval(checkTicketOwners,600000);
+  ownerTimer.unref();
   startPresence(gateway);
   startReleaseUpdates(rest);
   startRobloxUpdates(rest);
@@ -72,7 +81,11 @@ client.on(GatewayDispatchEvents.GuildCreate, ({ data }) => {
   if (data.id !== config.guildId) return;
   seedStatVoices(data);
   for (const ch of data.channels ?? []) {rememberChannel(ch);rememberTranscriptView(ch);}
+  checkTicketOwners();
   console.log(`Watching ${data.name}`);
+});
+client.on(GatewayDispatchEvents.GuildMemberRemove, ({ data }) => {
+  if(ready&&data.guild_id===config.guildId && data.user?.id)track(reconcileTicketOwners(data.user.id));
 });
 client.on(GatewayDispatchEvents.ChannelCreate, ({ data }) => {rememberChannel(data);rememberTranscriptView(data);});
 client.on(GatewayDispatchEvents.ChannelUpdate, ({ data }) => {rememberChannel(data);rememberTranscriptView(data);});
@@ -102,6 +115,7 @@ if (config.port) {
 
 process.on('unhandledRejection', e => {safeLog('[unhandled]', e); shutdown(1);});
 async function shutdown(code = 0) {
+  clearInterval(ownerTimer);
   if (shuttingDown) return; shuttingDown = true; ready = false; stopVerification();stopTranscriptViews();stopKnowledge();clearInterval(retentionTimer); const answers = stopTickets(); const stats = Promise.allSettled([stopPlanSync(),stopStatChannels(),stopGiveaways(),stopPresence(),stopReleaseUpdates(),stopRobloxUpdates(),stopRules(),stopGlobalSetup(),stopAudit()]);
   // Let in-flight bounded requests finish before releasing the single-writer lease.
   setTimeout(() => process.exit(code), 28000).unref();

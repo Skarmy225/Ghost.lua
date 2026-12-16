@@ -8,7 +8,7 @@ import {channelPermissions} from './setup-ui.js';
 
 export const releaseSource='https://lithium-exec.com/changelog-data.js';
 const releasePage='https://lithium-exec.com/#changelog';
-let timer,queue=Promise.resolve(),latest=[],lastError='',lastCheck=0,stopped=true;
+let timer,queue=Promise.resolve(),latest=[],lastError='',lastCheck=0,lastTest=0,stopped=true;
 const next=fn=>{const job=queue.then(fn);queue=job.catch(()=>{});return job;};
 const settings=()=>store.data.releaseUpdates??{enabled:false,channel:'',seen:[],initialized:false};
 const plain=(value,limit)=>typeof value==='string'&&value.trim().length>0&&value.length<=limit&&!/[\p{Cc}]/u.test(value);
@@ -20,9 +20,17 @@ export function decodeReleases(source){
  if(!Array.isArray(list)||list.length>100)throw new Error('Invalid release count.');
  const seen=new Set();
  return list.map(row=>{
-  if(!row||!plain(row.version,40)||!/^[a-zA-Z0-9._-]+$/.test(row.version)||seen.has(row.version)||!/^\d{4}-\d{2}-\d{2}$/.test(row.date)||!Number.isFinite(Date.parse(row.date))||new Date(row.date).toISOString().slice(0,10)!==row.date||!plain(row.title,180)||!Array.isArray(row.items)||row.items.length>20||row.items.some(item=>!plain(item,300)))throw new Error('Invalid release data.');
-  seen.add(row.version);return {version:row.version,date:row.date,title:row.title,items:row.items};
- }).sort((a,b)=>a.date.localeCompare(b.date));
+  if(!row||!plain(row.version,40)||!/^[a-zA-Z0-9._-]+$/.test(row.version)||seen.has(row.version)||!/^\d{4}-\d{2}-\d{2}$/.test(row.date)||!Number.isFinite(Date.parse(row.date))||new Date(row.date).toISOString().slice(0,10)!==row.date||!plain(row.title,180))throw new Error('Invalid release data.');
+  seen.add(row.version);
+  const {version,date,title,items,groups}=row;
+  const validItems=list=>Array.isArray(list)&&list.length>0&&list.length<=100&&list.every(item=>plain(item,600));
+  if(groups!==undefined){
+   if(!Array.isArray(groups)||!groups.length||groups.length>25||groups.some(g=>!plain(g?.name,100)||!validItems(g.items)))throw new Error('Invalid release groups.');
+   return {version,date,title,groups:groups.map(({name,items})=>({name,items}))};
+  }
+  if(!validItems(items))throw new Error('Invalid release items.');
+  return {version,date,title,items};
+ }).sort((a,b)=>a.date.localeCompare(b.date)||a.version.localeCompare(b.version,'en',{numeric:true}));
 }
 export async function fetchReleases(fetcher=fetch){
  const response=await fetcher(releaseSource,{redirect:'error',signal:AbortSignal.timeout(6000),headers:{accept:'application/javascript','cache-control':'no-cache'}});
@@ -31,7 +39,10 @@ export async function fetchReleases(fetcher=fetch){
 }
 const escape=value=>value.replace(/([\\`*_{}\[\]()~>|])/g,'\\$1');
 export function releaseCard(release){
- return {embeds:[{color:0x2ecc71,author:{name:'LITHIUM • PRODUCT UPDATE'},title:`${release.version} · ${release.title}`,description:release.items.map(item=>`• ${escape(item)}`).join('\n').slice(0,4000),footer:{text:`Released ${release.date}`},url:releasePage}],components:[{type:1,components:[{type:2,style:5,label:'Website changelog',url:releasePage}]}],allowed_mentions:{parse:[]}};
+ const bullets=items=>items.map(item=>`• ${escape(item)}`).join('\n');
+ let description=release.groups?release.groups.map(g=>`**${escape(g.name)}**\n${bullets(g.items)}`).join('\n\n'):bullets(release.items);
+ if(description.length>4096)description=description.slice(0,description.lastIndexOf('\n',4000)).trimEnd()+'\n\nSee the website for the full changelog.';
+ return {embeds:[{color:0x2ecc71,author:{name:'LITHIUM • PRODUCT UPDATE'},title:`${release.version} · ${release.title}`,description,footer:{text:`Released ${release.date}`},url:releasePage}],components:[{type:1,components:[{type:2,style:5,label:'Website changelog',url:releasePage}]}],allowed_mentions:{parse:[]}};
 }
 const nonceFor=(channel,version)=>'lu'+createHash('sha256').update(`${channel}:${version}`).digest('hex').slice(0,22);
 async function validateChannel(rest,id){
@@ -76,7 +87,7 @@ export function releaseUpdatesAdmin(notice=''){
   ...(state.pending?[{name:'Delivery paused',value:`Release ${state.pending.version} needs a channel check. Resume marks that release handled to prevent duplicates.`}]:[]),
   ...(notice?[{name:'Result',value:notice}]:[])
  ],components:[{type:10,content:'**Updates channel**\nWhere future website releases will be posted.'},{type:1,components:[{type:8,custom_id:'updates:channel',placeholder:'Updates channel',channel_types:[0,5],min_values:1,max_values:1,...(state.channel?{default_values:[{id:state.channel,type:'channel'}]}:{})}]},
- {type:1,components:[{type:2,style:state.enabled?4:3,label:state.enabled?'Turn off':'Enable',custom_id:state.enabled?'updates:off':'updates:on'},{type:2,style:1,label:'Check source',custom_id:'updates:check'},...(state.pending?[{type:2,style:4,label:'Resume after checking',custom_id:'updates:resume'}]:[]),{type:2,style:2,label:'Back',custom_id:'admin:page:functions'}]}]});
+ {type:1,components:[{type:2,style:state.enabled?4:3,label:state.enabled?'Turn off':'Enable',custom_id:state.enabled?'updates:off':'updates:on'},{type:2,style:1,label:'Check source',custom_id:'updates:check'},{type:2,style:1,label:'Test message',custom_id:'updates:test',disabled:!state.channel},...(state.pending?[{type:2,style:4,label:'Resume after checking',custom_id:'updates:resume'}]:[]),{type:2,style:2,label:'Back',custom_id:'admin:page:functions'}]}]});
 }
 export async function handleReleaseUpdates(rest,i){
  if(i.type!==3||!i.data?.custom_id?.startsWith('updates:'))return false;
@@ -96,6 +107,15 @@ export async function handleReleaseUpdates(rest,i){
    if(!state.initialized){state.seen=latest.map(r=>r.version);state.initialized=true;}
    await saveChange(state);notice='Enabled. Future releases will be posted; current website history is skipped.';
   }else if(action==='off'){state.enabled=false;await saveChange(state);notice='Updates paused.';
+  }else if(action==='test'){
+   if(Date.now()-lastTest<10000){notice='Wait ten seconds between test posts.';return;}
+   await validateChannel(rest,state.channel);
+   latest=await fetchReleases();lastCheck=Date.now();lastError='';
+   const release=latest.at(-1);
+   if(!release){notice='There are no releases to preview.';return;}
+   lastTest=Date.now();
+   const sent=await rest.post(Routes.channelMessages(state.channel),{body:releaseCard(release)});
+   notice=`[Posted ${release.version}](https://discord.com/channels/${config.guildId}/${state.channel}/${sent.id}) in <#${state.channel}>.`;
   }else if(action==='check'){
    if(Date.now()-lastCheck<30000){notice='The source was just checked. Its latest result is shown above.';return;}
    // Checking source is read-only and never delivers a public message.
