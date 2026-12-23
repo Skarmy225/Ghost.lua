@@ -1,6 +1,7 @@
 import {postgresEnabled,postgresState} from './postgres-store.js';
 import { config } from './config.js';
 import {stateBackend} from './state-backend.js';
+import {websiteEnabled,websiteState} from './website-backend.js';
 import { EncryptedStore } from './store.js';
 import { initializeProfiles } from './ai-profiles.js';
 import { API_BASES, boundedInt, httpsOrigin, snowflake } from './security.js';
@@ -9,7 +10,7 @@ import {stageAudit,unstageAudit} from './audit-log.js';
 import {migrateGlobalSetup} from './global-core.js';
 
 const scope=`${config.appId}:${config.guildId}`;
-const backend=postgresEnabled()?postgresState(scope):process.env.DURABLE_STATE==='true'?stateBackend(config.supabaseServiceKey,scope):null;
+const backend=websiteEnabled()?websiteState():postgresEnabled()?postgresState(scope):process.env.DURABLE_STATE==='true'?stateBackend(config.supabaseServiceKey,scope):null;
 export const store = new EncryptedStore(config.dataDir, process.env.CONFIG_MASTER_KEY, scope, backend);
 export const isOwner = (id) => config.ownerIds.includes(id);
 const rules = {

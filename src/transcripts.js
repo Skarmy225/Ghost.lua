@@ -1,4 +1,5 @@
 import {postgresEnabled} from './postgres-store.js';
+import {websiteEnabled} from './website-backend.js';
 import { Routes } from '@discordjs/core';
 import { randomBytes, createHmac, createHash } from 'node:crypto';
 import { config } from './config.js';
@@ -27,7 +28,7 @@ export async function archiveTranscript(rest,channel,owner,actor,metadata={},pub
   // The private object store verifies its own bucket. A broken Discord destination
   // must never expose names, nor prevent the independently secured archive.
   const destination=config.logChannel;
-  const independent=postgresEnabled()||process.env.ARCHIVE_BACKEND==='supabase';
+  const independent=postgresEnabled()||websiteEnabled()||process.env.ARCHIVE_BACKEND==='supabase';
   if(!independent)await privateLogChannel(rest,channel);
   const source=await rest.get(Routes.channel(channel));
   if(!source.permission_overwrites?.some(p=>p.id===config.appId&&(BigInt(p.allow)&65536n)))throw new Error('Cannot verify transcript read permission');
@@ -63,7 +64,7 @@ export async function archiveTranscript(rest,channel,owner,actor,metadata={},pub
   if(Buffer.byteLength(JSON.stringify(snapshot))>64_000_000)throw new Error('Replay archive exceeds 64 MB; ticket retained');
   if(!snapshot.review.violation)snapshot.review.violation=await evaluateTranscriptReview(snapshot);
   const url=await publish(ticketId,content,snapshot,[...assets.values()]);
-  const archiveLink=postgresEnabled()?/^lithium-postgres:\/\/archive\/ticket-[a-f0-9]{16}\.txt$/:process.env.ARCHIVE_BACKEND==='supabase'?/^https:\/\/osavauxqnqfecpxahwgp\.supabase\.co\/storage\/v1\/object\/authenticated\/lithium-transcripts\/ticket-[a-f0-9]{16}\.txt$/:/^https:\/\/github\.com\/Skarmy225\/Ghost\.lua\/blob\/lithium-transcripts\/ticket-[a-f0-9]{16}\.txt$/;
+  const archiveLink=websiteEnabled()?/^lithium-d1:\/\/archive\/ticket-[a-f0-9]{16}\.txt$/:postgresEnabled()?/^lithium-postgres:\/\/archive\/ticket-[a-f0-9]{16}\.txt$/:process.env.ARCHIVE_BACKEND==='supabase'?/^https:\/\/osavauxqnqfecpxahwgp\.supabase\.co\/storage\/v1\/object\/authenticated\/lithium-transcripts\/ticket-[a-f0-9]{16}\.txt$/:/^https:\/\/github\.com\/Skarmy225\/Ghost\.lua\/blob\/lithium-transcripts\/ticket-[a-f0-9]{16}\.txt$/;
   if(!archiveLink.test(url)||!url.endsWith('ticket-'+ticketId+'.txt'))throw new Error('Invalid archive link');
   if(independent){
     store.data.pendingTranscriptLogs??={};

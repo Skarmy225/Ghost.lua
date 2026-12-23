@@ -2,15 +2,17 @@
 import { config } from './config.js';
 import { readBounded, safeLog, snowflake } from './security.js';
 import { fmtDate } from './ui.js';
+import { websiteEnabled, websiteSupportRequest } from './website-backend.js';
 
 export const SUPPORT_PROJECT = 'https://osavauxqnqfecpxahwgp.supabase.co';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PLANS = new Set(['free', 'starter', 'pro', 'lifetime']);
 const PLAN_NAMES = { starter: 'Starter', pro: 'Pro', lifetime: 'Lifetime', free: 'Free' };
-export const supportBackendEnabled = () => Boolean(config.supabaseServiceKey);
+export const supportBackendEnabled = () => Boolean(config.supabaseServiceKey) || websiteEnabled();
 
 /** No response body or transport error is exposed to a customer or the model. */
 export async function supportRequest(path, { area = 'rest/v1', signal, ...init } = {}) {
+  if (websiteEnabled()) return websiteSupportRequest(path, { area, signal, ...init });
   if (!supportBackendEnabled()) throw new Error('Support account service unavailable');
   if (!['rest/v1', 'storage/v1'].includes(area) || typeof path !== 'string' || path.startsWith('/') || path.includes('://')) throw new Error('Invalid support request');
   const response = await fetch(`${SUPPORT_PROJECT}/${area}/${path}`, {

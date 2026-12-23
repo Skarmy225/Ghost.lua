@@ -41,6 +41,7 @@ export const config = {
   supabaseUrl: env("SUPABASE_URL").replace(/\/+$/, ""), // optional: lets the AI see plan + PC status
   supabaseKey: env("SUPABASE_READ_ONLY_KEY"),
   supabaseServiceKey: env('SUPABASE_SERVICE_ROLE_KEY'), // backend only; never managed through Discord
+  botApiKey: env("LITHIUM_BOT_API_KEY"), // when set, the bot uses the website's D1 API instead of Supabase (state, archive, account)
 
   siteUrl: env("SITE_URL", "https://lithium-exec.com").replace(/\/+$/, ""),
   brandColor: parseInt(env("BRAND_COLOR", "d7263d").replace("#", ""), 16) || 0xd7263d,

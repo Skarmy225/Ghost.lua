@@ -8,9 +8,10 @@ import {config} from './config.js';
 import {evaluateTranscriptReview} from './transcript-review.js';
 import {createHash} from 'node:crypto';
 import {createSupabaseArchive} from './supabase-archive.js';
-const useObjectArchive=()=>postgresEnabled()||process.env.ARCHIVE_BACKEND==='supabase';
+import {websiteEnabled,websiteArchiveStorage} from './website-backend.js';
+const useObjectArchive=()=>postgresEnabled()||websiteEnabled()||process.env.ARCHIVE_BACKEND==='supabase';
 let objectArchive;
-function storageArchive(){return objectArchive??=createSupabaseArchive({storage:postgresEnabled()?postgresArchiveStorage(`${config.appId}:${config.guildId}`):undefined,key:()=>config.supabaseServiceKey,guildId:config.guildId,evaluate:evaluateTranscriptReview,legacy:legacySnapshot});}
+function storageArchive(){return objectArchive??=createSupabaseArchive({storage:websiteEnabled()?websiteArchiveStorage():postgresEnabled()?postgresArchiveStorage(`${config.appId}:${config.guildId}`):undefined,key:()=>config.supabaseServiceKey,guildId:config.guildId,evaluate:evaluateTranscriptReview,legacy:legacySnapshot});}
 export const archiveRepo='Skarmy225/Ghost.lua',archiveBranch='lithium-transcripts';
 const exec=promisify(execFile);
 let queue=Promise.resolve();
